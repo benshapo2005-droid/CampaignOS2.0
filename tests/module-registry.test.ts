@@ -36,3 +36,10 @@ test("consequential actions prepare and commit through the same action ID", () =
     }
   }
 });
+
+test("preparation descriptors require only client-writable fields", () => {
+  const navy = scenarioPacks.find((pack) => pack.id === "navy-jag-career")!;
+  const turn = getPreparationDescriptor(navy, "core.scene_turn");
+
+  assert.deepEqual(turn.requiredFields, ["playerText"]);
+});

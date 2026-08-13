@@ -16,12 +16,15 @@ export function getPreparationDescriptor(pack: ScenarioPack, actionId: string): 
   const commit = action.preparation.commitActionId
     ? resolveActionDefinition(pack, action.preparation.commitActionId)
     : null;
+  const preparedAction = commit ?? action;
   return {
     actionId: action.id,
     commitActionId: action.preparation.commitActionId,
     label: action.label,
     kind: action.preparation.kind,
-    requiredFields: commit?.requiredFields ?? action.requiredFields,
+    requiredFields: preparedAction.requiredFields.filter(
+      (field) => !preparedAction.serverGeneratedFields.includes(field),
+    ),
     explicitConfirmation: commit?.explicitConfirmation ?? false,
     aiAssistAllowed: action.aiAssistAllowed,
   };
