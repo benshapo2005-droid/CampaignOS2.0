@@ -1,0 +1,9 @@
+{
+  "apiVersion": "1",
+  "requestId": "fixture-conflict-1",
+  "error": {
+    "code": "STATE_CONFLICT",
+    "message": "Expected state version does not match current version 4",
+    "latestVersion": 4
+  }
+}

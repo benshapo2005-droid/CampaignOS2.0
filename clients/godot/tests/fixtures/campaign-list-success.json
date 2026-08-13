@@ -1,0 +1,26 @@
+{
+  "apiVersion": "1",
+  "requestId": "fixture-list-1",
+  "data": {
+    "campaigns": [
+      {
+        "id": "cmp-navy-jag",
+        "title": "Navy JAG Career",
+        "scenarioPackId": "navy-jag-career",
+        "scenarioPackVersion": "0.1.0",
+        "stateVersion": 3,
+        "updatedAt": "2030-01-01T12:00:00.000Z"
+      }
+    ],
+    "packs": [],
+    "actor": {
+      "id": "owner@example.com",
+      "email": "owner@example.com",
+      "displayName": "Owner",
+      "source": "cloudflare_access",
+      "platformAccountId": "access-owner",
+      "identityEvidence": []
+    },
+    "capabilities": {}
+  }
+}

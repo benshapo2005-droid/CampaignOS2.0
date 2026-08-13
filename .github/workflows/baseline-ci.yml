@@ -13,7 +13,7 @@ jobs:
   baseline:
     name: Locked baseline and source manifest
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -35,6 +35,44 @@ jobs:
 
       - name: Run full test, typecheck, build, and artifact suite
         run: npm test
+
+      - name: Verify pinned Godot project and Windows export configuration
+        run: node scripts/verify-godot-project.mjs
+
+      - name: Install pinned Godot editor
+        run: |
+          curl --fail --location --silent --show-error \
+            https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip \
+            --output /tmp/godot-4.7.1.zip
+          echo "c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba  /tmp/godot-4.7.1.zip" | sha256sum --check --strict
+          unzip -q /tmp/godot-4.7.1.zip -d /tmp/godot-4.7.1
+          chmod +x /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64
+
+      - name: Install checksum-pinned Godot export templates
+        run: |
+          curl --fail --location --silent --show-error \
+            https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_export_templates.tpz \
+            --output /tmp/godot-4.7.1-templates.tpz
+          echo "86409db6200b6f8fd3230989c2d2002851f3dd18acf11d7bdbafddf5a0dd0f72  /tmp/godot-4.7.1-templates.tpz" | sha256sum --check --strict
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.7.1.stable"
+          unzip -q /tmp/godot-4.7.1-templates.tpz -d /tmp/godot-templates
+          cp -a /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/4.7.1.stable/"
+
+      - name: Import and parse Godot project
+        run: /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --editor --quit-after 1 --path clients/godot
+
+      - name: Run Godot native tests
+        run: /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --script res://tests/run_tests.gd
+
+      - name: Verify deterministic runnable Windows export
+        run: |
+          mkdir -p /tmp/simulation-os-a /tmp/simulation-os-b
+          /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --export-release "Windows Desktop" /tmp/simulation-os-a/SimulationOS.exe
+          /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --export-release "Windows Desktop" /tmp/simulation-os-b/SimulationOS.exe
+          test -s /tmp/simulation-os-a/SimulationOS.exe
+          file /tmp/simulation-os-a/SimulationOS.exe | grep -q "PE32+ executable"
+          cmp /tmp/simulation-os-a/SimulationOS.exe /tmp/simulation-os-b/SimulationOS.exe
+          cmp /tmp/simulation-os-a/SimulationOS.pck /tmp/simulation-os-b/SimulationOS.pck
 
       - name: Verify immutable Sites baseline tag
         run: >-

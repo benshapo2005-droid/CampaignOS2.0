@@ -41,3 +41,6 @@ tsconfig.tsbuildinfo
 /.sites-runtime/
 /outputs/
 /work/
+/clients/godot/.godot/
+/clients/godot/build/
+/.godot-runtime/

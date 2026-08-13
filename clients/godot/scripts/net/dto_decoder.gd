@@ -1,0 +1,244 @@
+class_name SimulationDtoDecoder
+extends RefCounted
+
+const API_VERSION: String = "1"
+const FORBIDDEN_CAMPAIGN_FIELDS: PackedStringArray = [
+	"scheduledEvents", "eventLog", "actionReceipts", "hiddenGMState",
+	"npcMotives", "privateClocks", "futurePlans", "validationFailures",
+]
+const ALLOWED_CAMPAIGN_FIELDS: PackedStringArray = [
+	"engineSchemaVersion", "campaignId", "title", "scenarioPackId", "scenarioPackVersion",
+	"stateVersion", "clock", "player", "navigation", "records", "knowledge", "relationships",
+	"activeScene", "settings", "timeline", "dependencySummaries",
+]
+const FORBIDDEN_KEYS_ANYWHERE: PackedStringArray = [
+	"scheduledEvents", "eventLog", "actionReceipts", "hiddenGMState", "npcMotives",
+	"privateClocks", "futurePlans", "validationFailures", "migrations", "capabilities",
+	"hiddenStateBoundary", "scenarioValidationFailures", "trustedServerFields",
+]
+
+static func decode_envelope(value: Variant) -> Dictionary:
+	if not value is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Response must be a JSON object")
+	var envelope: Dictionary = value as Dictionary
+	if envelope.get("apiVersion") != API_VERSION:
+		return _failure("UNSUPPORTED_API_VERSION", "Expected API version %s" % API_VERSION)
+	var request_id: Variant = envelope.get("requestId")
+	if not request_id is String or (request_id as String).strip_edges().is_empty():
+		return _failure("MALFORMED_RESPONSE", "Response requestId is required")
+	var has_data: bool = envelope.has("data")
+	var has_error: bool = envelope.has("error")
+	if has_data == has_error:
+		return _failure("MALFORMED_RESPONSE", "Response must contain exactly one of data or error")
+	if has_error:
+		if not envelope.error is Dictionary:
+			return _failure("MALFORMED_RESPONSE", "Response error must be an object")
+		var error: Dictionary = envelope.error as Dictionary
+		if not _nonempty_string(error.get("code")) or not _nonempty_string(error.get("message")):
+			return _failure("MALFORMED_RESPONSE", "Response error code and message are required")
+		return {
+			"ok": false,
+			"requestId": request_id,
+			"code": error.code,
+			"message": error.message,
+			"issues": error.get("issues", []),
+			"latestVersion": error.get("latestVersion"),
+		}
+	return {"ok": true, "requestId": request_id, "data": envelope.data}
+
+static func decode_campaign_list(value: Variant) -> Dictionary:
+	var decoded: Dictionary = decode_envelope(value)
+	if decoded.get("ok") != true:
+		return decoded
+	if not decoded.data is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Campaign list data must be an object")
+	var data: Dictionary = decoded.data as Dictionary
+	if not data.get("campaigns") is Array:
+		return _failure("MALFORMED_RESPONSE", "Campaign list campaigns must be an array")
+	for candidate: Variant in data.campaigns:
+		if not candidate is Dictionary or not _valid_campaign_summary(candidate as Dictionary):
+			return _failure("MALFORMED_RESPONSE", "Campaign summary is invalid")
+	if not data.get("packs", []) is Array or not data.get("actor", {}) is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Campaign bootstrap fields are invalid")
+	return decoded
+
+static func decode_campaign(value: Variant) -> Dictionary:
+	var decoded: Dictionary = decode_envelope(value)
+	if decoded.get("ok") != true:
+		return decoded
+	if not decoded.data is Dictionary or not (decoded.data as Dictionary).get("campaign") is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Campaign data is required")
+	var campaign: Dictionary = (decoded.data as Dictionary).campaign as Dictionary
+	var unsafe_path := _find_forbidden_key(campaign, "campaign")
+	if not unsafe_path.is_empty():
+		return _failure("UNSAFE_DTO", "Player campaign included forbidden field: %s" % unsafe_path)
+	for field: Variant in campaign.keys():
+		if not ALLOWED_CAMPAIGN_FIELDS.has(str(field)):
+			return _failure("UNSAFE_DTO", "Player campaign included unknown field: %s" % field)
+	for field: String in FORBIDDEN_CAMPAIGN_FIELDS:
+		if campaign.has(field):
+			return _failure("UNSAFE_DTO", "Player campaign included forbidden field: %s" % field)
+	if not _valid_campaign(campaign):
+		return _failure("MALFORMED_RESPONSE", "Player campaign projection is invalid")
+	(decoded.data as Dictionary)["campaign"] = _safe_campaign_cache(campaign)
+	return decoded
+
+static func decode_preparation(value: Variant) -> Dictionary:
+	var decoded: Dictionary = decode_envelope(value)
+	if decoded.get("ok") != true:
+		return decoded
+	if not decoded.data is Dictionary or not (decoded.data as Dictionary).get("preparation") is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Preparation data is required")
+	var preparation: Dictionary = (decoded.data as Dictionary).preparation as Dictionary
+	var action: Variant = preparation.get("action")
+	if not _nonempty_string(preparation.get("campaignId")) or not _is_integer_number(preparation.get("stateVersion")):
+		return _failure("MALFORMED_RESPONSE", "Preparation identity and version are required")
+	if not action is Dictionary or not _nonempty_string((action as Dictionary).get("actionId")):
+		return _failure("MALFORMED_RESPONSE", "Preparation action is invalid")
+	return decoded
+
+static func decode_commit(value: Variant) -> Dictionary:
+	var decoded: Dictionary = decode_envelope(value)
+	if decoded.get("ok") != true:
+		return decoded
+	if not decoded.data is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Commit data is required")
+	var data: Dictionary = decoded.data as Dictionary
+	if not data.get("campaign") is Dictionary or not data.get("receipt") is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Commit campaign and receipt are required")
+	var campaign_result: Dictionary = decode_campaign({
+		"apiVersion": API_VERSION,
+		"requestId": decoded.requestId,
+		"data": {"campaign": data.campaign},
+	})
+	if campaign_result.get("ok") != true:
+		return campaign_result
+	data["campaign"] = (campaign_result.data as Dictionary).campaign
+	if not _nonempty_string((data.receipt as Dictionary).get("idempotencyKey")):
+		return _failure("MALFORMED_RESPONSE", "Commit receipt idempotencyKey is required")
+	return decoded
+
+static func _valid_campaign_summary(value: Dictionary) -> bool:
+	return (
+		_nonempty_string(value.get("id"))
+		and _nonempty_string(value.get("title"))
+		and _nonempty_string(value.get("scenarioPackId"))
+		and _nonempty_string(value.get("scenarioPackVersion"))
+		and _is_integer_number(value.get("stateVersion"))
+	)
+
+static func _valid_campaign(value: Dictionary) -> bool:
+	return (
+		_nonempty_string(value.get("campaignId"))
+		and _nonempty_string(value.get("title"))
+		and _nonempty_string(value.get("scenarioPackId"))
+		and _nonempty_string(value.get("scenarioPackVersion"))
+		and _is_integer_number(value.get("stateVersion"))
+		and value.get("clock") is Dictionary
+		and value.get("player") is Dictionary
+		and value.get("records") is Dictionary
+		and value.get("timeline") is Array
+		and value.get("dependencySummaries") is Array
+	)
+
+static func _nonempty_string(value: Variant) -> bool:
+	return value is String and not (value as String).strip_edges().is_empty()
+
+static func _is_integer_number(value: Variant) -> bool:
+	return value is int or (value is float and is_equal_approx(value as float, floorf(value as float)))
+
+static func _find_forbidden_key(value: Variant, path: String) -> String:
+	if value is Dictionary:
+		for key: Variant in (value as Dictionary).keys():
+			var field := str(key)
+			var child_path := "%s.%s" % [path, field]
+			if FORBIDDEN_KEYS_ANYWHERE.has(field):
+				return child_path
+			var nested := _find_forbidden_key((value as Dictionary)[key], child_path)
+			if not nested.is_empty():
+				return nested
+	elif value is Array:
+		for index in (value as Array).size():
+			var nested := _find_forbidden_key((value as Array)[index], "%s[%d]" % [path, index])
+			if not nested.is_empty():
+				return nested
+	return ""
+
+static func _safe_campaign_cache(campaign: Dictionary) -> Dictionary:
+	return {
+		"engineSchemaVersion": campaign.get("engineSchemaVersion"),
+		"campaignId": campaign.get("campaignId"),
+		"title": campaign.get("title"),
+		"scenarioPackId": campaign.get("scenarioPackId"),
+		"scenarioPackVersion": campaign.get("scenarioPackVersion"),
+		"stateVersion": campaign.get("stateVersion"),
+		"clock": _copy_fields(campaign.get("clock", {}), ["ts", "timezone", "location", "mode", "lastEvaluationAt"]),
+		"player": _copy_fields(campaign.get("player", {}), ["displayName", "pronouns", "roleId", "roleTitle", "organization"]),
+		"navigation": _copy_array(campaign.get("navigation", []), ["id", "label", "renderer"]),
+		"records": _safe_records(campaign.get("records", {})),
+		"knowledge": _copy_array(campaign.get("knowledge", []), ["id", "classification", "statement", "provenance"]),
+		"relationships": _safe_relationships(campaign.get("relationships", {})),
+		"activeScene": _safe_scene(campaign.get("activeScene")),
+		"settings": _copy_fields(campaign.get("settings", {}), ["realism", "directorMode", "worldAutonomy", "timeGranularity"]),
+		"timeline": _safe_timeline(campaign.get("timeline", [])),
+		"dependencySummaries": _copy_array(campaign.get("dependencySummaries", []), ["id", "type", "title", "requestedFrom", "createdAt", "dueAt", "status", "resolvedAt"]),
+	}
+
+static func _safe_records(value: Variant) -> Dictionary:
+	if not value is Dictionary:
+		return {}
+	var records := value as Dictionary
+	return {
+		"messages": _copy_array(records.get("messages", []), ["id", "direction", "from", "to", "subject", "body", "ts", "immutable", "status"]),
+		"tasks": _copy_array(records.get("tasks", []), ["id", "title", "owner", "source", "dueAt", "status", "blocker"]),
+		"calendar": _copy_array(records.get("calendar", []), ["id", "title", "startAt", "endAt", "location", "status"]),
+		"people": _copy_array(records.get("people", []), ["id", "name", "role", "organization", "lastInteractionAt", "relationshipEvidence"]),
+		"matters": _copy_array(records.get("matters", []), ["id", "title", "type", "status", "summary", "linkedIds"]),
+		"documents": _copy_array(records.get("documents", []), ["id", "title", "kind", "status", "version", "body", "provenance", "createdAt"]),
+		"interactions": _copy_array(records.get("interactions", []), ["id", "participants", "purpose", "startedAt", "endedAt", "elapsedMinutes", "summary", "factsLearned", "commitments", "relationshipSignals", "followUpIds"]),
+	}
+
+static func _safe_relationships(value: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	if not value is Dictionary:
+		return result
+	for key: Variant in (value as Dictionary).keys():
+		result[str(key)] = _copy_fields((value as Dictionary)[key], ["evidence"])
+	return result
+
+static func _safe_scene(value: Variant) -> Variant:
+	if value == null or not value is Dictionary:
+		return null
+	var scene := _copy_fields(value, ["id", "participantIds", "participants", "purpose", "location", "startedAt"])
+	scene["transcript"] = _copy_array((value as Dictionary).get("transcript", []), ["id", "speaker", "text", "ts"])
+	return scene
+
+static func _safe_timeline(value: Variant) -> Array:
+	var result: Array = []
+	if not value is Array:
+		return result
+	for candidate: Variant in value:
+		var event := _copy_fields(candidate, ["id", "ts", "type", "actor", "source", "affectedIds", "visibility", "causationId", "correlationId", "stateVersionBefore", "stateVersionAfter"])
+		# Event payload shapes evolve on the server; omit them from the initial cache.
+		result.append(event)
+	return result
+
+static func _copy_array(value: Variant, fields: Array) -> Array:
+	var result: Array = []
+	if not value is Array:
+		return result
+	for candidate: Variant in value:
+		result.append(_copy_fields(candidate, fields))
+	return result
+
+static func _copy_fields(value: Variant, fields: Array) -> Dictionary:
+	var result: Dictionary = {}
+	if not value is Dictionary:
+		return result
+	for field: Variant in fields:
+		if (value as Dictionary).has(field):
+			result[field] = (value as Dictionary)[field]
+	return result
+
+static func _failure(code: String, message: String) -> Dictionary:
+	return {"ok": false, "code": code, "message": message}
