@@ -3,6 +3,11 @@ import test from "node:test";
 
 import { createV1FileRouteHandlers } from "../app/api/v1/files/route.ts";
 import type { AuthenticatedActor } from "../src/adapters/authentication.ts";
+import {
+  FileStorageUnavailableError,
+  FileValidationError,
+  StoredFileNotFoundError,
+} from "../src/application/file-service.ts";
 
 const actor: AuthenticatedActor = {
   id: "owner@example.com",
@@ -87,4 +92,23 @@ test("v1 file delete returns an explicit success envelope", async () => {
     requestId: "req-delete",
     data: { deleted: true },
   });
+});
+
+test("v1 files preserve typed permanent and retryable failures", async () => {
+  const cases = [
+    { error: new FileValidationError("File is empty"), status: 422, code: "FILE_VALIDATION_FAILED" },
+    { error: new StoredFileNotFoundError("Stored file not found"), status: 404, code: "FILE_NOT_FOUND" },
+    { error: new FileStorageUnavailableError("Stored file bytes are unavailable"), status: 503, code: "FILE_STORAGE_UNAVAILABLE" },
+  ];
+
+  for (const item of cases) {
+    const service = { ...fixture(), async download() { throw item.error; } };
+    const handlers = createV1FileRouteHandlers(service, async () => actor, () => "req-file-error");
+    const response = await handlers.GET(new Request(
+      "https://simulation.test/api/v1/files?campaignId=cmp-1&fileId=file-1",
+    ));
+    const body = await response.json() as { error: { code: string } };
+    assert.equal(response.status, item.status);
+    assert.equal(body.error.code, item.code);
+  }
 });

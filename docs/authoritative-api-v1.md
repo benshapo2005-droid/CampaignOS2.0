@@ -47,7 +47,7 @@ Validation issues and the latest authoritative version are included on applicabl
 
 ## Simulation operations
 
-`GET /api/v1/simulation` lists campaigns and capabilities. With `campaignId`, it returns a role-safe `PlayerCampaignProjection`.
+`GET /api/v1/simulation` lists campaigns and capabilities. With `campaignId`, it returns a role-safe `PlayerCampaignProjection`. Native API v1 does not expose developer diagnostics or Director AI; both require a future server-derived GM capability and a separately reviewed safe output contract.
 
 `POST /api/v1/simulation` accepts the existing runtime-validated operations plus:
 

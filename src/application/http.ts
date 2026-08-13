@@ -4,7 +4,8 @@ import { ActionValidationError } from "../rules/action-validation.ts";
 import { isRecord, issue, StructuredValidationError, type ValidationIssue } from "../schemas/validation.ts";
 import { ScenarioPackVersionUnavailableError } from "../scenario/registry.ts";
 import type { AICommand, AdvanceTimeCommand, CommitCommand, CreateCampaignCommand } from "./commands.ts";
-import { CampaignNotFoundError, StorageUnavailableError } from "./errors.ts";
+import { CampaignNotFoundError, NativeCapabilityUnavailableError, StorageUnavailableError } from "./errors.ts";
+import { FileStorageUnavailableError, FileValidationError, StoredFileNotFoundError } from "./file-service.ts";
 
 export type ParsedSimulationOperation =
   | { operation: "create"; input: CreateCampaignCommand }
@@ -101,6 +102,10 @@ export function parseSimulationCommand(value: unknown): ParsedSimulationOperatio
 export function applicationErrorResponse(error: unknown): Response {
   if (error instanceof AuthenticationRequiredError) return jsonError(401, "AUTHENTICATION_REQUIRED", "Sign in with ChatGPT to continue");
   if (error instanceof CampaignNotFoundError) return jsonError(404, error.code, error.message);
+  if (error instanceof StoredFileNotFoundError) return jsonError(404, error.code, error.message);
+  if (error instanceof FileValidationError) return jsonError(422, error.code, error.message);
+  if (error instanceof FileStorageUnavailableError) return jsonError(503, error.code, "File storage is temporarily unavailable");
+  if (error instanceof NativeCapabilityUnavailableError) return jsonError(403, error.code, error.message);
   if (error instanceof StructuredValidationError) return Response.json({ error: "Request validation failed", code: error.code, issues: error.issues }, { status: 422 });
   if (error instanceof ActionValidationError) return jsonError(422, error.code, error.message);
   if (error instanceof StateConflictError) return Response.json({ error: error.message, code: error.code, latestVersion: error.latestVersion }, { status: 409 });

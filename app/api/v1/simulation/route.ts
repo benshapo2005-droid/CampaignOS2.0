@@ -16,6 +16,7 @@ import {
   type SimulationApplicationService,
 } from "../../../../src/application/simulation-service.ts";
 import { isRecord, issue, StructuredValidationError } from "../../../../src/schemas/validation.ts";
+import { NativeCapabilityUnavailableError } from "../../../../src/application/errors.ts";
 
 export const dynamic = "force-dynamic";
 export { API_VERSION };
@@ -72,9 +73,12 @@ export function createV1SimulationRouteHandlers(
           case "advance":
             return v1SuccessResponse(requestId, await service.advanceTime(actor, command));
           case "ai":
+            if (command.role === "director") {
+              throw new NativeCapabilityUnavailableError("Director AI requires a server-authorized GM capability");
+            }
             return v1SuccessResponse(requestId, { proposal: await service.requestAI(actor, command) });
           case "developerSnapshot":
-            return v1SuccessResponse(requestId, { developerSnapshot: await service.getDeveloperSnapshot(actor, command.campaignId) });
+            throw new NativeCapabilityUnavailableError("Developer diagnostics are not available through native API v1");
         }
       } catch (error) {
         return v1ErrorResponse(requestId, error);

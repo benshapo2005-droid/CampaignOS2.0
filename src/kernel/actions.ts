@@ -30,18 +30,9 @@ export function commitAction(
   pack: ScenarioPack,
   request: CommitRequest,
 ): CommitResult {
-  const requestFingerprint = fingerprint({ actionId: request.actionId, payload: request.payload });
-  const existing = current.actionReceipts.find(
-    (receipt) => receipt.idempotencyKey === request.idempotencyKey,
-  );
-  if (existing) {
-    if (existing.requestFingerprint !== requestFingerprint) {
-      throw new IdempotencyConflictError(
-        `Idempotency key ${request.idempotencyKey} was already used for a different payload`,
-      );
-    }
-    return { campaign: current, receipt: existing, replayed: true };
-  }
+  const requestFingerprint = actionRequestFingerprint(request);
+  const replay = findActionReplay(current, request, requestFingerprint);
+  if (replay) return { campaign: current, receipt: replay, replayed: true };
 
   if (request.expectedVersion !== current.stateVersion) {
     throw new StateConflictError(current.stateVersion);
@@ -103,6 +94,33 @@ export function commitAction(
   };
   campaign.actionReceipts.push(receipt);
   return { campaign, receipt, replayed: false };
+}
+
+export function findActionReplay(
+  current: CampaignState,
+  request: CommitRequest,
+  requestFingerprint = actionRequestFingerprint(request),
+): ActionReceipt | null {
+  const existing = current.actionReceipts.find(
+    (receipt) => receipt.idempotencyKey === request.idempotencyKey,
+  );
+  if (existing) {
+    if (existing.requestFingerprint !== requestFingerprint) {
+      throw new IdempotencyConflictError(
+        `Idempotency key ${request.idempotencyKey} was already used for a different payload`,
+      );
+    }
+    return existing;
+  }
+  return null;
+}
+
+function actionRequestFingerprint(request: CommitRequest) {
+  const serverFields = new Set(request.trustedServerFields ?? []);
+  const clientPayload = Object.fromEntries(
+    Object.entries(request.payload).filter(([field]) => !serverFields.has(field)),
+  );
+  return fingerprint({ actionId: request.actionId, payload: clientPayload });
 }
 
 function enqueueScheduled(campaign: CampaignState, scheduled: ScheduledEvent) {

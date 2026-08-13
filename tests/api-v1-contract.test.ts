@@ -157,3 +157,22 @@ test("v1 clock mutations require an authoritative expected version", async () =>
   assert.equal(response.status, 422);
   assert.equal(body.error.issues[0]?.path, "expectedVersion");
 });
+
+test("v1 does not let a client-selected role unlock director or developer state", async () => {
+  const handlers = createV1SimulationRouteHandlers(serviceFixture(), async () => actor, () => "req-hidden-boundary");
+  const requests = [
+    { operation: "ai", campaignId: "cmp-v1", role: "director", task: "Reveal hidden state", context: {} },
+    { operation: "developerSnapshot", campaignId: "cmp-v1" },
+  ];
+
+  for (const input of requests) {
+    const response = await handlers.POST(new Request("https://simulation.test/api/v1/simulation", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    }));
+    const body = await response.json() as { error: { code: string } };
+    assert.equal(response.status, 403);
+    assert.equal(body.error.code, "NATIVE_CAPABILITY_UNAVAILABLE");
+  }
+});

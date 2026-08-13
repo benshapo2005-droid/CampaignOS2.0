@@ -137,10 +137,14 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
   }
 
   async beginStoredFileDeletion(ownerId: string, campaignId: string, fileId: string): Promise<void> {
+    const existing = await this.loadStoredFile(ownerId, campaignId, fileId);
+    if (existing?.status === "deleting" || existing?.status === "deleted") return;
     await this.changeFileStatus(ownerId, campaignId, fileId, "deleting");
   }
 
   async markStoredFileDeleted(ownerId: string, campaignId: string, fileId: string): Promise<void> {
+    const existing = await this.loadStoredFile(ownerId, campaignId, fileId);
+    if (existing?.status === "deleted") return;
     await this.changeFileStatus(ownerId, campaignId, fileId, "deleted");
   }
 

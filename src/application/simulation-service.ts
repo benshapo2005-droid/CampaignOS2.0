@@ -3,12 +3,13 @@ import type { ClockSchedulerAdapter } from "../adapters/clock-scheduler.ts";
 import type { FileStorageAdapter } from "../adapters/file-storage.ts";
 import type { CampaignSummary, PersistenceAdapter } from "../adapters/persistence.ts";
 import { orchestrateAI } from "../ai/orchestrator.ts";
-import type { AIProposal } from "../ai/types.ts";
+import type { AIProposal, AIRequest } from "../ai/types.ts";
 import {
   StateConflictError,
   commitAction,
   createCampaign,
   exportCampaign,
+  findActionReplay,
   importCampaign,
   projectForDeveloper,
   projectForPlayer,
@@ -59,17 +60,20 @@ type ServiceDependencies = {
   persistence: PersistenceAdapter;
   scheduler: ClockSchedulerAdapter;
   fileStorage?: FileStorageAdapter;
+  aiOrchestrator?: (request: AIRequest) => Promise<AIProposal>;
 };
 
 export class DefaultSimulationApplicationService implements SimulationApplicationService {
   private readonly persistence: PersistenceAdapter;
   private readonly scheduler: ClockSchedulerAdapter;
   private readonly fileStorage?: FileStorageAdapter;
+  private readonly aiOrchestrator: (request: AIRequest) => Promise<AIProposal>;
 
   constructor(dependencies: ServiceDependencies) {
     this.persistence = dependencies.persistence;
     this.scheduler = dependencies.scheduler;
     this.fileStorage = dependencies.fileStorage;
+    this.aiOrchestrator = dependencies.aiOrchestrator ?? orchestrateAI;
   }
 
   async listCampaigns(actor: AuthenticatedActor): Promise<SimulationBootstrap> {
@@ -130,7 +134,10 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const owner = await this.persistence.resolveOwner(actor);
     const current = await this.requireCampaign(owner.id, command.campaignId);
     const pack = getScenarioPack(current.scenarioPackId, current.scenarioPackVersion);
-    const request = await this.prepareTrustedCommit(current, command);
+    const clientRequest = this.prepareClientCommit(command);
+    const replayReceipt = findActionReplay(current, clientRequest);
+    if (replayReceipt) return this.commitResponse(current, replayReceipt, true);
+    const request = await this.prepareTrustedCommit(current, clientRequest);
     const result = commitAction(current, pack, request);
     if (!result.replayed) {
       const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
@@ -153,7 +160,12 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     }
     if (!result.replayed) {
       const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
-      if (!saved) throw new StateConflictError((await this.requireCampaign(owner.id, command.campaignId)).stateVersion);
+      if (!saved) {
+        const latest = await this.requireCampaign(owner.id, command.campaignId);
+        const replay = this.scheduler.advance(latest, command.minutes, command.idempotencyKey);
+        if (!replay.replayed) throw new StateConflictError(latest.stateVersion);
+        return this.commitResponse(replay.campaign, replay.receipt, true);
+      }
     }
     return this.commitResponse(result.campaign, result.receipt, result.replayed);
   }
@@ -169,14 +181,17 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const selectedRecord = command.context?.selectedRecordId
       ? resolvePlayerVisibleRecord(campaign, command.context.selectedRecordId)
       : undefined;
-    return orchestrateAI({
+    const recentEvents = command.role === "director"
+      ? campaign.eventLog
+      : campaign.eventLog.filter((event) => event.visibility === "player");
+    return this.aiOrchestrator({
       role: command.role,
       task: command.task,
       context: {
         simulationTime: campaign.clock.ts,
         playerRole: campaign.player.roleTitle,
         selectedRecord,
-        recentEvents: campaign.eventLog.slice(-8),
+        recentEvents: recentEvents.slice(-8),
         availableActions: pack.actions.map(({ id, label, category }) => ({ id, label, category })),
         authorityTags: role?.authorityTags ?? [],
         knowledge: campaign.knowledge.filter((item) => item.classification !== "RESTRICTED").slice(-8),
@@ -228,14 +243,23 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     return campaign;
   }
 
-  private async prepareTrustedCommit(campaign: Awaited<ReturnType<DefaultSimulationApplicationService["requireCampaign"]>>, command: CommitCommand) {
+  private prepareClientCommit(command: CommitCommand): CommitCommand {
     const payload = structuredClone(command.payload);
     delete payload.npcText;
-    if (command.actionId !== "core.scene_turn") return { ...command, payload, trustedServerFields: [] };
+    return {
+      ...command,
+      payload,
+      trustedServerFields: command.actionId === "core.scene_turn" ? ["npcText"] : [],
+    };
+  }
+
+  private async prepareTrustedCommit(campaign: Awaited<ReturnType<DefaultSimulationApplicationService["requireCampaign"]>>, command: CommitCommand) {
+    if (command.actionId !== "core.scene_turn") return command;
+    const payload = command.payload;
     if (!campaign.activeScene) throw new Error("No live scene is active");
     const playerText = typeof payload.playerText === "string" ? payload.playerText.trim() : "";
     if (!playerText) throw new Error("playerText is required");
-    const proposal = await orchestrateAI({
+    const proposal = await this.aiOrchestrator({
       role: "sceneActor",
       task: playerText,
       context: {
@@ -249,7 +273,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     });
     const npcText = proposal.output.npcText;
     if (typeof npcText !== "string" || !npcText.trim()) throw new Error("Scene Actor returned an invalid NPC response");
-    return { ...command, payload: { ...payload, npcText: npcText.trim() }, trustedServerFields: ["npcText"] };
+    return { ...command, payload: { ...payload, npcText: npcText.trim() } };
   }
 
   private commitResponse(campaign: Parameters<typeof projectForPlayer>[0], receipt: ActionReceipt, replayed: boolean): CommitResponse {
