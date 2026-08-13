@@ -43,6 +43,12 @@ custom_minimum_size = Vector2(0, 52)
 layout_mode = 2
 text = "Review consequential message"
 
+[node name="OperationsButton" type="Button" parent="Margin/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+text = "Scenes, clock, dependencies, and documents"
+
 [node name="BackButton" type="Button" parent="Margin/Content"]
 unique_name_in_owner = true
 layout_mode = 2

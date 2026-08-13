@@ -5,11 +5,13 @@ const OAuthSession = preload("res://scripts/auth/oauth_session.gd")
 const OAuthCoordinator = preload("res://scripts/auth/oauth_coordinator.gd")
 const ApiRequestBuilder = preload("res://scripts/net/api_request_builder.gd")
 const SimulationState = preload("res://scripts/state/simulation_state.gd")
+const ParityWorkspaceModel = preload("res://scripts/ui/parity_workspace_model.gd")
 
 var failures: int = 0
 
 func _initialize() -> void:
 	_test_campaign_list_fixture()
+	_test_pack_catalog_rejects_hidden_config()
 	_test_player_projection_fixture()
 	_test_hidden_state_is_rejected()
 	_test_unknown_campaign_field_is_rejected()
@@ -22,8 +24,11 @@ func _initialize() -> void:
 	_test_commit_requires_refresh_after_disconnect()
 	_test_lost_response_preserves_exact_retry()
 	_test_prepare_and_commit_requests()
+	_test_advance_request()
+	_test_general_action_draft_requires_renewed_admission_after_stale_state()
+	_test_all_pack_scene_compatibility_and_parity_view_models()
 	if failures == 0:
-		print("Godot native tests passed: 13")
+		print("Godot native tests passed: 17")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -37,6 +42,20 @@ func _test_campaign_list_fixture() -> void:
 	_expect(campaigns.size() == 1, "campaign list preserves one campaign")
 	if campaigns.size() == 1:
 		_expect((campaigns[0] as Dictionary).get("scenarioPackVersion") == "0.1.0", "campaign list requires pack version")
+	var packs: Array = data.get("packs", [])
+	_expect(packs.size() == 4, "all four bundled packs are available to the native client")
+	if packs.size() == 4:
+		var navy: Dictionary = packs[0]
+		var actions: Array = navy.get("actions", [])
+		_expect(actions.any(func(action: Variant) -> bool: return action is Dictionary and (action as Dictionary).get("id") == "start_call" and (action as Dictionary).get("kind") == "scene"), "Navy JAG scene action is discoverable")
+
+func _test_pack_catalog_rejects_hidden_config() -> void:
+	var fixture: Dictionary = _fixture("campaign-list-success.json")
+	var packs: Array = (fixture.get("data", {}) as Dictionary).get("packs", [])
+	(packs[0] as Dictionary)["ai"] = {"systemPrompt": "must stay server-side"}
+	var decoded: Dictionary = DtoDecoder.decode_campaign_list(fixture)
+	_expect(decoded.get("ok") == false, "native pack catalog rejects hidden AI configuration")
+	_expect(decoded.get("code") == "UNSAFE_DTO", "hidden pack configuration uses the unsafe DTO code")
 
 func _test_player_projection_fixture() -> void:
 	var decoded: Dictionary = DtoDecoder.decode_campaign(_fixture("campaign-open-success.json"))
@@ -140,6 +159,36 @@ func _test_prepare_and_commit_requests() -> void:
 	_expect(request.get("expectedVersion") == 8, "commit request carries expected version")
 	_expect(request.get("idempotencyKey") == "idem-1", "commit request carries idempotency key")
 	_expect(request.get("confirmed") == true, "consequential commit is explicitly confirmed")
+
+func _test_advance_request() -> void:
+	var advance: Dictionary = ApiRequestBuilder.advance("cmp-1", 9, 60, "clock-1")
+	_expect(advance == {"operation": "advance", "campaignId": "cmp-1", "expectedVersion": 9, "minutes": 60, "idempotencyKey": "clock-1"}, "clock request carries authoritative admission fields")
+
+func _test_general_action_draft_requires_renewed_admission_after_stale_state() -> void:
+	var state := SimulationState.new()
+	state.install_campaign({"campaignId": "cmp-1", "stateVersion": 7})
+	state.set_draft({"participant": "Supervisor", "purpose": "Case review"}, "start_call")
+	state.begin_submission("scene-stable", 7)
+	state.reject_stale_submission()
+	_expect(state.draft_action_id == "start_call", "stale state preserves the generalized action draft")
+	_expect(state.draft.get("participant") == "Supervisor", "stale state preserves draft fields")
+	_expect(state.draft_idempotency_key.is_empty(), "stale state discards prior idempotency admission")
+	_expect(state.draft_expected_version == -1, "stale state discards prior expected version")
+	_expect(not state.can_commit(), "stale state requires refresh and renewed preparation")
+
+func _test_all_pack_scene_compatibility_and_parity_view_models() -> void:
+	var bootstrap: Dictionary = DtoDecoder.decode_campaign_list(_fixture("campaign-list-success.json"))
+	var packs: Array = (bootstrap.get("data", {}) as Dictionary).get("packs", [])
+	for pack_id: String in ["navy-jag-career", "congressional-office", "diplomatic-crisis", "custom-sandbox"]:
+		var pack: Dictionary = ParityWorkspaceModel.pack_by_identity(packs, pack_id, "0.1.0")
+		_expect(not pack.is_empty(), "%s pack is available" % pack_id)
+		_expect(not ParityWorkspaceModel.action_for_kind(pack, "scene").is_empty(), "%s exposes a native scene entry action" % pack_id)
+	var campaign: Dictionary = ((DtoDecoder.decode_campaign(_fixture("campaign-open-success.json")).get("data", {}) as Dictionary).get("campaign", {}) as Dictionary).duplicate(true)
+	(campaign.get("dependencySummaries", []) as Array).append({"id": "dep-1", "type": "review", "title": "Review due", "requestedFrom": "Supervisor", "createdAt": "2030-01-01T12:00:00.000Z", "dueAt": null, "status": "pending", "resolvedAt": null})
+	(campaign.get("records", {}) as Dictionary).documents.append({"id": "doc-1", "title": "Draft advice", "kind": "memo", "status": "submitted", "version": 1, "body": "Role-safe body", "provenance": "Committed by Alex", "createdAt": "2030-01-01T12:00:00.000Z"})
+	_expect(ParityWorkspaceModel.dependency_rows(campaign) == ["Review due — pending — Supervisor"], "dependency view is built from role-safe summaries")
+	_expect(ParityWorkspaceModel.document_rows(campaign) == ["Draft advice — submitted — v1"], "document review is built from role-safe records")
+	_expect(ParityWorkspaceModel.document_body(campaign, "doc-1") == "Role-safe body", "document selection reveals only the sanitized body")
 
 func _fixture(filename: String) -> Dictionary:
 	var file := FileAccess.open("res://tests/fixtures/%s" % filename, FileAccess.READ)

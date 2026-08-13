@@ -33,6 +33,9 @@ func prepare_action(campaign_id: String, action_id: String) -> void:
 func commit_action(campaign_id: String, expected_version: int, action_id: String, payload: Dictionary, idempotency_key: String) -> void:
 	_send("commit", HTTPClient.METHOD_POST, "/api/v1/simulation", RequestBuilder.commit(campaign_id, expected_version, action_id, payload, idempotency_key))
 
+func advance_time(campaign_id: String, expected_version: int, minutes: int, idempotency_key: String) -> void:
+	_send("advance", HTTPClient.METHOD_POST, "/api/v1/simulation", RequestBuilder.advance(campaign_id, expected_version, minutes, idempotency_key))
+
 func _send(kind: String, method: HTTPClient.Method, path: String, body: Dictionary) -> void:
 	if _pending_kind != "":
 		request_completed.emit(kind, {"ok": false, "code": "CLIENT_BUSY", "message": "Another request is in progress"})
@@ -63,7 +66,7 @@ func _on_request_completed(result: int, response_code: int, _headers: PackedStri
 		"list": decoded = DtoDecoder.decode_campaign_list(parsed)
 		"open": decoded = DtoDecoder.decode_campaign(parsed)
 		"prepare": decoded = DtoDecoder.decode_preparation(parsed)
-		"commit": decoded = DtoDecoder.decode_commit(parsed)
+		"commit", "advance": decoded = DtoDecoder.decode_commit(parsed)
 		_: decoded = DtoDecoder.decode_envelope(parsed)
 	if response_code < 200 or response_code >= 300:
 		if decoded.get("ok") == true:
