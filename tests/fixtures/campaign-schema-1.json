@@ -1,0 +1,38 @@
+{
+  "format": "simulation-os-campaign",
+  "formatVersion": 1,
+  "exportedAt": "2030-01-01T09:00:00.000Z",
+  "campaign": {
+    "engineSchemaVersion": 1,
+    "campaignId": "cmp-schema-1-fixture",
+    "title": "Schema 1 Fixture",
+    "scenarioPackId": "custom-sandbox",
+    "scenarioPackVersion": "0.1.0",
+    "stateVersion": 0,
+    "clock": { "ts": "2030-01-01T09:00:00.000Z", "timezone": "Scenario local time", "location": "Primary workplace", "mode": "WORKDAY", "lastEvaluationAt": "2030-01-01T09:00:00.000Z" },
+    "player": { "displayName": "Schema One Player", "pronouns": "they/them", "roleId": "player", "roleTitle": "Player", "organization": "Custom Sandbox" },
+    "navigation": [
+      { "id": "home", "label": "Home", "renderer": "home" },
+      { "id": "timeline", "label": "Timeline", "renderer": "timeline" }
+    ],
+    "records": {
+      "messages": [{ "id": "message-fixture", "direction": "received", "from": "Supervisor", "to": "Schema One Player", "subject": "Initial operating brief", "body": "Review the operating record.", "ts": "2030-01-01T09:00:00.000Z", "immutable": true, "status": "received" }],
+      "tasks": [{ "id": "task-fixture", "title": "Review the brief", "owner": "Schema One Player", "source": "message-fixture", "dueAt": "2030-01-01T12:00:00.000Z", "status": "open", "blocker": null }],
+      "calendar": [{ "id": "calendar-fixture", "title": "Orientation", "startAt": "2030-01-01T10:00:00.000Z", "endAt": "2030-01-01T10:30:00.000Z", "location": "Primary workplace", "status": "scheduled" }],
+      "people": [{ "id": "person-fixture", "name": "Supervisor", "role": "Direct supervisor", "organization": "Custom Sandbox", "lastInteractionAt": null, "relationshipEvidence": ["No direct interaction recorded yet."] }],
+      "matters": [{ "id": "matter-fixture", "title": "Initial workspace", "type": "custom", "status": "active", "summary": "The first active body of work.", "linkedIds": ["message-fixture", "task-fixture"] }],
+      "documents": [{ "id": "document-fixture", "title": "Operating brief", "kind": "reference", "status": "final", "version": 1, "body": "Authority and context.", "provenance": "Scenario Pack seed", "createdAt": "2030-01-01T09:00:00.000Z" }],
+      "interactions": []
+    },
+    "knowledge": [{ "id": "knowledge-fixture", "classification": "REPORTED", "statement": "The brief reflects currently available information.", "provenance": "message-fixture" }],
+    "relationships": { "person-fixture": { "evidence": ["No direct interaction recorded yet."] } },
+    "dependencies": [],
+    "scheduledEvents": [],
+    "eventLog": [{ "id": "event-fixture", "ts": "2030-01-01T09:00:00.000Z", "type": "campaign.created", "actor": "Schema One Player", "source": "new_simulation_wizard", "affectedIds": ["cmp-schema-1-fixture"], "payload": { "scenarioPackId": "custom-sandbox", "roleId": "player" }, "visibility": "player", "causationId": null, "correlationId": "event-fixture", "stateVersionBefore": 0, "stateVersionAfter": 0 }],
+    "actionReceipts": [],
+    "activeScene": null,
+    "settings": { "realism": "strict", "directorMode": "active", "worldAutonomy": "contextual", "timeGranularity": "workday" },
+    "migrations": [],
+    "validationFailures": []
+  }
+}

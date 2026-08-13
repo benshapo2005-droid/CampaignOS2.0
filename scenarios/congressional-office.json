@@ -1,0 +1,99 @@
+{
+  "id": "congressional-office",
+  "name": "Congressional Office",
+  "version": "0.1.0",
+  "family": "government-politics",
+  "roles": [
+    {
+      "id": "legislative-staffer",
+      "title": "Legislative Staffer",
+      "authorityTags": [
+        "draft-memo",
+        "stakeholder-outreach"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "home",
+      "label": "Home",
+      "renderer": "home"
+    },
+    {
+      "id": "inbox",
+      "label": "Inbox",
+      "renderer": "inbox"
+    },
+    {
+      "id": "work",
+      "label": "Assignments",
+      "renderer": "task_queue"
+    },
+    {
+      "id": "issues",
+      "label": "Issue Portfolio",
+      "renderer": "matter_workspace"
+    },
+    {
+      "id": "people",
+      "label": "People",
+      "renderer": "people"
+    },
+    {
+      "id": "calendar",
+      "label": "Schedule",
+      "renderer": "calendar"
+    },
+    {
+      "id": "files",
+      "label": "Memos & Files",
+      "renderer": "files"
+    },
+    {
+      "id": "world",
+      "label": "District & World",
+      "renderer": "world"
+    },
+    {
+      "id": "timeline",
+      "label": "Timeline",
+      "renderer": "timeline"
+    },
+    {
+      "id": "director",
+      "label": "Director",
+      "renderer": "director"
+    }
+  ],
+  "actions": [
+    {
+      "id": "draft_memo",
+      "label": "Draft Memo",
+      "category": "prepare",
+      "handler": "draftDocument",
+      "commitActionId": null
+    },
+    {
+      "id": "send_outreach",
+      "label": "Send Outreach",
+      "category": "commit",
+      "handler": "sendMessage",
+      "requiredFields": ["subject", "body"],
+      "explicitConfirmation": true,
+      "authorityRule": "hasAuthorityTag:stakeholder-outreach"
+    },
+    {
+      "id": "conduct_meeting",
+      "label": "Conduct Meeting",
+      "category": "live_scene",
+      "handler": "startScene",
+      "requiredFields": ["participant", "purpose"],
+      "explicitConfirmation": true
+    }
+  ],
+  "seed": {
+    "clock": {
+      "ts": "2032-03-04T08:00:00-05:00"
+    }
+  }
+}

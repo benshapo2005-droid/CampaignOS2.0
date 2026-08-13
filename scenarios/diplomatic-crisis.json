@@ -1,0 +1,104 @@
+{
+  "id": "diplomatic-crisis",
+  "name": "Diplomatic Crisis",
+  "version": "0.1.0",
+  "family": "diplomacy-crisis",
+  "roles": [
+    {
+      "id": "desk-officer",
+      "title": "Desk Officer",
+      "authorityTags": [
+        "draft-cable",
+        "coordinate"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "home",
+      "label": "Situation Room",
+      "renderer": "home"
+    },
+    {
+      "id": "inbox",
+      "label": "Traffic",
+      "renderer": "inbox"
+    },
+    {
+      "id": "work",
+      "label": "Taskings",
+      "renderer": "task_queue"
+    },
+    {
+      "id": "crisis",
+      "label": "Crisis File",
+      "renderer": "matter_workspace"
+    },
+    {
+      "id": "people",
+      "label": "People",
+      "renderer": "people"
+    },
+    {
+      "id": "calendar",
+      "label": "Schedule",
+      "renderer": "calendar"
+    },
+    {
+      "id": "files",
+      "label": "Cables & Files",
+      "renderer": "files"
+    },
+    {
+      "id": "knowledge",
+      "label": "Known Information",
+      "renderer": "knowledge"
+    },
+    {
+      "id": "world",
+      "label": "World",
+      "renderer": "world"
+    },
+    {
+      "id": "timeline",
+      "label": "Timeline",
+      "renderer": "timeline"
+    },
+    {
+      "id": "director",
+      "label": "Director",
+      "renderer": "director"
+    }
+  ],
+  "actions": [
+    {
+      "id": "draft_cable",
+      "label": "Draft Cable",
+      "category": "prepare",
+      "handler": "draftDocument",
+      "commitActionId": "send_cable"
+    },
+    {
+      "id": "send_cable",
+      "label": "Clear & Send",
+      "category": "commit",
+      "handler": "submitDocument",
+      "requiredFields": ["title", "body"],
+      "explicitConfirmation": true,
+      "authorityRule": "hasAuthorityTag:coordinate"
+    },
+    {
+      "id": "interagency_call",
+      "label": "Join Call",
+      "category": "live_scene",
+      "handler": "startScene",
+      "requiredFields": ["participant", "purpose"],
+      "explicitConfirmation": true
+    }
+  ],
+  "seed": {
+    "clock": {
+      "ts": "2031-11-14T06:30:00Z"
+    }
+  }
+}
