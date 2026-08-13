@@ -10,12 +10,11 @@ The client decoder rejects malformed envelopes and known authoritative or GM-onl
 
 ## Authentication configuration
 
-Cloudflare Access Managed OAuth uses Authorization Code with PKCE and a loopback callback. The desktop process reads these non-secret settings at runtime:
+Cloudflare Access Managed OAuth uses RFC 9728 resource discovery, RFC 8414 authorization-server metadata, dynamic public-client registration, Authorization Code with S256 PKCE, the RFC 8707 resource parameter, and a loopback callback. The desktop process reads one non-secret setting at runtime:
 
 - `SIMULATION_OS_API_BASE_URL`
-- `SIMULATION_OS_OAUTH_AUTHORIZATION_ENDPOINT`
-- `SIMULATION_OS_OAUTH_TOKEN_ENDPOINT`
-- `SIMULATION_OS_OAUTH_CLIENT_ID`
+
+The Access application must allow loopback clients. Client registration, OAuth endpoints, and tokens are discovered or held only in process memory. If an access token expires, the client preserves an uncommitted draft, returns to system-browser sign-in, and refreshes authoritative campaign state before it can commit.
 
 No service token, provider key, client secret, trusted prompt, or live resource identifier belongs in the Godot project. Access configuration and any backend deployment require separate authorization.
 

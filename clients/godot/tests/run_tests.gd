@@ -2,6 +2,7 @@ extends SceneTree
 
 const DtoDecoder = preload("res://scripts/net/dto_decoder.gd")
 const OAuthSession = preload("res://scripts/auth/oauth_session.gd")
+const OAuthCoordinator = preload("res://scripts/auth/oauth_coordinator.gd")
 const ApiRequestBuilder = preload("res://scripts/net/api_request_builder.gd")
 const SimulationState = preload("res://scripts/state/simulation_state.gd")
 
@@ -12,12 +13,16 @@ func _initialize() -> void:
 	_test_player_projection_fixture()
 	_test_hidden_state_is_rejected()
 	_test_unknown_campaign_field_is_rejected()
+	_test_nested_authoritative_field_is_rejected()
+	_test_unknown_nested_field_is_not_cached()
 	_test_typed_error_fixture()
 	_test_pkce_rfc_vector()
+	_test_managed_oauth_discovery_and_resource_parameter()
 	_test_commit_requires_refresh_after_disconnect()
+	_test_lost_response_preserves_exact_retry()
 	_test_prepare_and_commit_requests()
 	if failures == 0:
-		print("Godot native tests passed: 8")
+		print("Godot native tests passed: 12")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -55,6 +60,23 @@ func _test_unknown_campaign_field_is_rejected() -> void:
 	_expect(decoded.get("ok") == false, "unknown campaign fields fail closed")
 	_expect(decoded.get("code") == "UNSAFE_DTO", "unknown campaign fields use the unsafe DTO code")
 
+func _test_nested_authoritative_field_is_rejected() -> void:
+	var fixture: Dictionary = _fixture("campaign-open-success.json")
+	var campaign: Dictionary = (fixture.get("data", {}) as Dictionary).get("campaign", {})
+	(campaign.get("records", {}) as Dictionary)["messages"] = [{"id": "msg-1", "payload": {"hiddenGMState": "secret"}}]
+	var decoded: Dictionary = DtoDecoder.decode_campaign(fixture)
+	_expect(decoded.get("ok") == false, "nested authoritative fields fail closed before caching")
+	_expect("campaign.records.messages[0].payload.hiddenGMState" in str(decoded.get("message", "")), "unsafe nested path is reported")
+
+func _test_unknown_nested_field_is_not_cached() -> void:
+	var fixture: Dictionary = _fixture("campaign-open-success.json")
+	var campaign: Dictionary = (fixture.get("data", {}) as Dictionary).get("campaign", {})
+	(campaign.get("player", {}) as Dictionary)["futureSecret"] = "must not cache"
+	var decoded: Dictionary = DtoDecoder.decode_campaign(fixture)
+	_expect(decoded.get("ok") == true, "forward-compatible nested field can be decoded")
+	var cached_campaign: Dictionary = (decoded.get("data", {}) as Dictionary).get("campaign", {})
+	_expect(not (cached_campaign.get("player", {}) as Dictionary).has("futureSecret"), "unknown nested field is omitted from the sanitized cache")
+
 func _test_typed_error_fixture() -> void:
 	var decoded: Dictionary = DtoDecoder.decode_envelope(_fixture("state-conflict-error.json"))
 	_expect(decoded.get("ok") == false, "error fixture decodes as failure")
@@ -66,6 +88,13 @@ func _test_pkce_rfc_vector() -> void:
 	var challenge: String = OAuthSession.pkce_challenge(verifier)
 	_expect(challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "PKCE uses S256")
 
+func _test_managed_oauth_discovery_and_resource_parameter() -> void:
+	var headers := PackedStringArray(['WWW-Authenticate: Bearer resource_metadata="https://game.example/.well-known/oauth-protected-resource"'])
+	_expect(OAuthCoordinator.extract_resource_metadata_url(headers) == "https://game.example/.well-known/oauth-protected-resource", "managed OAuth reads RFC 9728 metadata")
+	var query: String = OAuthCoordinator.authorization_query("client", "http://127.0.0.1:43817/callback", "challenge", "state", "https://game.example/")
+	_expect("code_challenge_method=S256" in query, "managed OAuth requires S256")
+	_expect("resource=https%3A%2F%2Fgame.example%2F" in query, "managed OAuth carries the RFC 8707 resource")
+
 func _test_commit_requires_refresh_after_disconnect() -> void:
 	var state := SimulationState.new()
 	state.install_campaign({"campaignId": "cmp-1", "stateVersion": 7})
@@ -73,6 +102,19 @@ func _test_commit_requires_refresh_after_disconnect() -> void:
 	_expect(state.can_commit() == false, "disconnect blocks commit")
 	state.install_campaign({"campaignId": "cmp-1", "stateVersion": 8})
 	_expect(state.can_commit() == true, "authoritative refresh re-enables commit")
+
+func _test_lost_response_preserves_exact_retry() -> void:
+	var state := SimulationState.new()
+	state.install_campaign({"campaignId": "cmp-1", "stateVersion": 7})
+	state.set_draft({"subject": "Status", "body": "Report"})
+	state.begin_submission("idem-stable", 7)
+	state.mark_disconnected()
+	state.mark_submission_uncertain()
+	state.install_campaign({"campaignId": "cmp-1", "stateVersion": 8})
+	_expect(state.submission_uncertain, "lost successful response remains explicit after refresh")
+	_expect(state.draft_idempotency_key == "idem-stable", "lost response preserves the exact idempotency key")
+	_expect(state.draft_expected_version == 7, "lost response preserves the exact expected version")
+	_expect(state.can_commit(), "authoritative refresh permits only the explicit exact retry")
 
 func _test_prepare_and_commit_requests() -> void:
 	var preparation: Dictionary = ApiRequestBuilder.prepare("cmp-1", "reply_message")

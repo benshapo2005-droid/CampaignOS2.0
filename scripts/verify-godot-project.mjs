@@ -15,6 +15,7 @@ assert.match(preset, /name="Windows Desktop"/);
 assert.match(preset, /platform="Windows Desktop"/);
 assert.match(preset, /binary_format\/architecture="x86_64"/);
 assert.match(preset, /codesign\/enable=false/);
+assert.match(preset, /application\/modify_resources=false/);
 assert.match(preset, /ssh_remote_deploy\/enabled=false/);
 
 const required = [
