@@ -105,7 +105,8 @@ export function findActionReplay(
     (receipt) => receipt.idempotencyKey === request.idempotencyKey,
   );
   if (existing) {
-    if (existing.requestFingerprint !== requestFingerprint) {
+    const legacySceneFingerprint = legacySceneRequestFingerprint(current, existing, request);
+    if (existing.requestFingerprint !== requestFingerprint && existing.requestFingerprint !== legacySceneFingerprint) {
       throw new IdempotencyConflictError(
         `Idempotency key ${request.idempotencyKey} was already used for a different payload`,
       );
@@ -113,6 +114,21 @@ export function findActionReplay(
     return existing;
   }
   return null;
+}
+
+function legacySceneRequestFingerprint(
+  current: CampaignState,
+  receipt: ActionReceipt,
+  request: CommitRequest,
+) {
+  if (request.actionId !== "core.scene_turn" || !request.trustedServerFields?.includes("npcText")) return null;
+  const event = current.eventLog.find((candidate) => candidate.id === receipt.eventId);
+  const npcText = event?.payload.npcText;
+  if (typeof npcText !== "string" || !npcText.trim()) return null;
+  return fingerprint({
+    actionId: request.actionId,
+    payload: { ...request.payload, npcText },
+  });
 }
 
 function actionRequestFingerprint(request: CommitRequest) {

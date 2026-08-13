@@ -9,6 +9,7 @@ import type { AuthenticatedActor } from "../src/adapters/authentication.ts";
 import { commitAction, createCampaign } from "../src/kernel/index.ts";
 import type { CampaignState } from "../src/kernel/types.ts";
 import { addMinutes } from "../src/kernel/util.ts";
+import { fingerprint } from "../src/kernel/util.ts";
 import { getScenarioPack } from "../src/scenario/registry.ts";
 import type { AIProposal, AIRequest } from "../src/ai/types.ts";
 
@@ -342,6 +343,60 @@ test("scene retry admission replays before invoking AI again", async () => {
     /already used for a different payload/,
   );
   assert.equal(calls, 1);
+});
+
+test("scene retry admission supports legacy receipts that fingerprinted server dialogue", async () => {
+  const pack = getScenarioPack("navy-jag-career");
+  const started = commitAction(campaignFixture(), pack, {
+    actionId: "start_call",
+    expectedVersion: 0,
+    idempotencyKey: "legacy-scene-start",
+    confirmed: true,
+    payload: { participant: "Supervisor", purpose: "Case review" },
+  }).campaign;
+  const legacyPayload = { playerText: "Can the review finish today?", npcText: "Legacy committed reply" };
+  const committed = commitAction(started, pack, {
+    actionId: "core.scene_turn",
+    expectedVersion: 1,
+    idempotencyKey: "legacy-scene-turn",
+    confirmed: false,
+    trustedServerFields: ["npcText"],
+    payload: legacyPayload,
+  }).campaign;
+  const receipt = committed.actionReceipts.at(-1);
+  assert.ok(receipt);
+  receipt.requestFingerprint = fingerprint({ actionId: "core.scene_turn", payload: legacyPayload });
+  let aiCalls = 0;
+  const aiOrchestrator = async (request: AIRequest): Promise<AIProposal> => {
+    aiCalls += 1;
+    return {
+      role: request.role,
+      authority: "proposal_only",
+      provider: "test",
+      modelRole: "test",
+      output: { npcText: "must not run" },
+      contextSummary: { fieldsShared: [], hiddenStateIncluded: false },
+    };
+  };
+  const application = service(new MemoryPersistence(committed), aiOrchestrator);
+  const command = {
+    campaignId: committed.campaignId,
+    actionId: "core.scene_turn",
+    expectedVersion: 1,
+    idempotencyKey: "legacy-scene-turn",
+    confirmed: false,
+    payload: { playerText: "Can the review finish today?" },
+  };
+
+  const replay = await application.commit(actor, command);
+
+  assert.equal(replay.replayed, true);
+  assert.equal(aiCalls, 0);
+  await assert.rejects(
+    () => application.commit(actor, { ...command, payload: { playerText: "Changed legacy retry" } }),
+    /already used for a different payload/,
+  );
+  assert.equal(aiCalls, 0);
 });
 
 test("scene turns ignore browser-supplied NPC dialogue and use validated orchestration output", async () => {
