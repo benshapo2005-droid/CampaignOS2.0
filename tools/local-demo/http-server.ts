@@ -73,12 +73,24 @@ async function handleRequest(
   let response: Response;
 
   try {
-    if (url.pathname === "/healthz" && method === "GET") {
-      response = Response.json({ status: "ok", mode: "local_demo" });
-    } else if (url.pathname === "/api/v1/simulation" && (method === "GET" || method === "POST")) {
-      const request = await toWebRequest(source, url, method);
-      const handlers = createV1SimulationRouteHandlers(service, () => actor, () => requestId);
-      response = await handlers[method](request);
+    if (url.pathname === "/healthz") {
+      response = method === "GET"
+        ? Response.json({ status: "ok", mode: "local_demo" })
+        : errorResponse(requestId, 405, "METHOD_NOT_ALLOWED", "Method not allowed", { allow: "GET" });
+    } else if (url.pathname === "/api/v1/simulation") {
+      if (method === "GET" || method === "POST") {
+        const request = await toWebRequest(source, url, method);
+        const handlers = createV1SimulationRouteHandlers(service, () => actor, () => requestId);
+        response = await handlers[method](request);
+      } else {
+        response = errorResponse(
+          requestId,
+          405,
+          "METHOD_NOT_ALLOWED",
+          "Method not allowed",
+          { allow: "GET, POST" },
+        );
+      }
     } else {
       response = errorResponse(requestId, 404, "NOT_FOUND", "Route not found");
     }
@@ -125,12 +137,18 @@ async function readBody(source: IncomingMessage) {
   return Buffer.concat(chunks);
 }
 
-function errorResponse(requestId: string, status: number, code: string, message: string) {
+function errorResponse(
+  requestId: string,
+  status: number,
+  code: string,
+  message: string,
+  headers?: HeadersInit,
+) {
   return Response.json({
     apiVersion: "1",
     requestId,
     error: { code, message },
-  }, { status });
+  }, { status, headers });
 }
 
 async function responseErrorCode(response: Response) {

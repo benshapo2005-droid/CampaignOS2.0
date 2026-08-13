@@ -37,6 +37,33 @@ test("unsupported demo routes return a typed not-found envelope", async (t) => {
   assert.deepEqual(body.error, { code: "NOT_FOUND", message: "Route not found" });
 });
 
+test("known demo paths reject unsupported methods with their allowed methods", async (t) => {
+  const server = await startLocalDemoServer({ port: 0 });
+  t.after(() => server.close());
+
+  const simulation = await fetch(`${server.origin}/api/v1/simulation`, { method: "PUT" });
+  const simulationBody = await simulation.json() as {
+    error: { code: string; message: string };
+  };
+  assert.equal(simulation.status, 405);
+  assert.equal(simulation.headers.get("allow"), "GET, POST");
+  assert.deepEqual(simulationBody.error, {
+    code: "METHOD_NOT_ALLOWED",
+    message: "Method not allowed",
+  });
+
+  const health = await fetch(`${server.origin}/healthz`, { method: "POST" });
+  const healthBody = await health.json() as {
+    error: { code: string; message: string };
+  };
+  assert.equal(health.status, 405);
+  assert.equal(health.headers.get("allow"), "GET");
+  assert.deepEqual(healthBody.error, {
+    code: "METHOD_NOT_ALLOWED",
+    message: "Method not allowed",
+  });
+});
+
 test("request logs exclude headers and bodies", async (t) => {
   const entries: DemoRequestLog[] = [];
   const server = await startLocalDemoServer({ port: 0, logger: (entry) => entries.push(entry) });
@@ -74,8 +101,9 @@ test("request bodies larger than 1 MiB receive a typed rejection", async (t) => 
   assert.equal(body.error.code, "PAYLOAD_TOO_LARGE");
 });
 
-test("occupied ports reject startup and closing releases the port", async () => {
+test("occupied ports reject startup and closing releases the port", async (t) => {
   const first = await startLocalDemoServer({ port: 0 });
+  t.after(() => first.close());
 
   await assert.rejects(
     startLocalDemoServer({ port: first.port }),
@@ -84,6 +112,7 @@ test("occupied ports reject startup and closing releases the port", async () => 
 
   await first.close();
   const rebound = await startLocalDemoServer({ port: first.port });
+  t.after(() => rebound.close());
   assert.equal(rebound.port, first.port);
   await rebound.close();
 });
