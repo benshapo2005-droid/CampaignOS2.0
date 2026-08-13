@@ -18,6 +18,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node.js
@@ -35,5 +36,8 @@ jobs:
       - name: Run full test, typecheck, build, and artifact suite
         run: npm test
 
-      - name: Verify exact Sites source subset
-        run: node scripts/verify-source-manifest.mjs
+      - name: Verify immutable Sites baseline tag
+        run: >-
+          node scripts/verify-source-manifest.mjs
+          --treeish baseline/sites-v3-d4770f0
+          --expected-commit 9f50bb68ae37ad0117022b844792b7bc121c9eb7

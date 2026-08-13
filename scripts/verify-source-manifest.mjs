@@ -8,6 +8,7 @@ const canonicalManifestSha256 =
 
 function parseArguments(argv) {
   const options = {
+    expectedCommit: null,
     expectedManifestSha256: canonicalManifestSha256,
     manifest: "docs/transfer/source-tree-manifest.txt",
     repo: ".",
@@ -15,6 +16,7 @@ function parseArguments(argv) {
   };
 
   const names = new Map([
+    ["--expected-commit", "expectedCommit"],
     ["--expected-manifest-sha256", "expectedManifestSha256"],
     ["--manifest", "manifest"],
     ["--repo", "repo"],
@@ -31,6 +33,22 @@ function parseArguments(argv) {
   }
 
   return options;
+}
+
+function resolveCommit(repo, treeish) {
+  const result = spawnSync(
+    "git",
+    ["-C", repo, "rev-parse", "--verify", `${treeish}^{commit}`],
+    { encoding: "utf8" },
+  );
+
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(result.stderr.trim() || `Could not resolve ${treeish} to a commit`);
+  }
+  return result.stdout.trim();
 }
 
 function parseManifest(bytes) {
@@ -100,6 +118,19 @@ function main() {
     );
   }
 
+  let resolvedCommit = null;
+  if (options.expectedCommit !== null) {
+    if (!/^[0-9a-f]{40}$/u.test(options.expectedCommit)) {
+      throw new Error(`Invalid expected commit: ${options.expectedCommit}`);
+    }
+    resolvedCommit = resolveCommit(repo, options.treeish);
+    if (resolvedCommit !== options.expectedCommit) {
+      throw new Error(
+        `Expected ${options.treeish} to resolve to commit ${options.expectedCommit}, got ${resolvedCommit}`,
+      );
+    }
+  }
+
   const expected = parseManifest(manifestBytes);
   const actual = readTree(repo, options.treeish);
   const mismatches = [];
@@ -124,7 +155,8 @@ function main() {
   const pathLabel = expected.size === 1 ? "source path" : "source paths";
   console.log(
     `Source manifest verified: ${expected.size} ${pathLabel} matched ${options.treeish} ` +
-      `(manifest SHA-256 ${manifestSha256}).`,
+      `(manifest SHA-256 ${manifestSha256})` +
+      (resolvedCommit === null ? "." : ` and resolved to commit ${resolvedCommit}.`),
   );
 }
 

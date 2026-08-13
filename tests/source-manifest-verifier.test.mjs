@@ -51,11 +51,11 @@ function createFixture() {
   return { manifest, repo };
 }
 
-function verify({ manifest, repo }) {
+function verify({ expectedCommit, manifest, repo, treeish = "HEAD" }) {
   const manifestSha256 = createHash("sha256")
     .update(readFileSync(manifest))
     .digest("hex");
-  return run(process.execPath, [
+  const args = [
     verifier,
     "--repo",
     repo,
@@ -64,8 +64,12 @@ function verify({ manifest, repo }) {
     "--expected-manifest-sha256",
     manifestSha256,
     "--treeish",
-    "HEAD",
-  ]);
+    treeish,
+  ];
+  if (expectedCommit) {
+    args.push("--expected-commit", expectedCommit);
+  }
+  return run(process.execPath, args);
 }
 
 test("passes when the committed mode, blob, and path match", () => {
@@ -104,4 +108,42 @@ test("fails when a disposable committed path changes", () => {
   const result = verify(fixture);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /sample\.txt/);
+});
+
+test("verifies an immutable baseline commit instead of mutable HEAD", () => {
+  const fixture = createFixture();
+  const baselineCommit = git(fixture.repo, "rev-parse", "HEAD");
+  git(fixture.repo, "tag", "-a", "baseline", "-m", "verified baseline", baselineCommit);
+  writeFileSync(join(fixture.repo, "sample.txt"), "evolved\n", "utf8");
+  git(fixture.repo, "add", "sample.txt");
+  git(fixture.repo, "commit", "--quiet", "-m", "evolve main");
+
+  const result = verify({
+    ...fixture,
+    expectedCommit: baselineCommit,
+    treeish: "baseline",
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, new RegExp(`resolved to commit ${baselineCommit}`));
+});
+
+test("fails when a treeish resolves to a different commit with the same source tree", () => {
+  const fixture = createFixture();
+  const baselineCommit = git(fixture.repo, "rev-parse", "HEAD");
+  git(fixture.repo, "commit", "--allow-empty", "--quiet", "-m", "retarget only");
+  const movedCommit = git(fixture.repo, "rev-parse", "HEAD");
+  git(fixture.repo, "tag", "-a", "moved", "-m", "moved baseline", movedCommit);
+
+  const result = verify({
+    ...fixture,
+    expectedCommit: baselineCommit,
+    treeish: "moved",
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(
+    result.stderr,
+    new RegExp(`Expected moved to resolve to commit ${baselineCommit}, got ${movedCommit}`),
+  );
 });
