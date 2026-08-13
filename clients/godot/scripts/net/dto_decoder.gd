@@ -113,6 +113,7 @@ static func decode_commit(value: Variant) -> Dictionary:
 	})
 	if campaign_result.get("ok") != true:
 		return campaign_result
+	data["campaign"] = (campaign_result.data as Dictionary).campaign
 	if not _nonempty_string((data.receipt as Dictionary).get("idempotencyKey")):
 		return _failure("MALFORMED_RESPONSE", "Commit receipt idempotencyKey is required")
 	return decoded

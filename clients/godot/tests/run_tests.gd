@@ -15,6 +15,7 @@ func _initialize() -> void:
 	_test_unknown_campaign_field_is_rejected()
 	_test_nested_authoritative_field_is_rejected()
 	_test_unknown_nested_field_is_not_cached()
+	_test_commit_response_uses_sanitized_campaign()
 	_test_typed_error_fixture()
 	_test_pkce_rfc_vector()
 	_test_managed_oauth_discovery_and_resource_parameter()
@@ -22,7 +23,7 @@ func _initialize() -> void:
 	_test_lost_response_preserves_exact_retry()
 	_test_prepare_and_commit_requests()
 	if failures == 0:
-		print("Godot native tests passed: 12")
+		print("Godot native tests passed: 13")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -76,6 +77,20 @@ func _test_unknown_nested_field_is_not_cached() -> void:
 	_expect(decoded.get("ok") == true, "forward-compatible nested field can be decoded")
 	var cached_campaign: Dictionary = (decoded.get("data", {}) as Dictionary).get("campaign", {})
 	_expect(not (cached_campaign.get("player", {}) as Dictionary).has("futureSecret"), "unknown nested field is omitted from the sanitized cache")
+
+func _test_commit_response_uses_sanitized_campaign() -> void:
+	var opened: Dictionary = _fixture("campaign-open-success.json")
+	var campaign: Dictionary = (opened.get("data", {}) as Dictionary).get("campaign", {})
+	(campaign.get("player", {}) as Dictionary)["futureSecret"] = "must not cache"
+	var response := {
+		"apiVersion": "1",
+		"requestId": "fixture-commit-1",
+		"data": {"campaign": campaign, "receipt": {"idempotencyKey": "idem-1"}},
+	}
+	var decoded: Dictionary = DtoDecoder.decode_commit(response)
+	_expect(decoded.get("ok") == true, "commit response decodes")
+	var cached_campaign: Dictionary = (decoded.get("data", {}) as Dictionary).get("campaign", {})
+	_expect(not (cached_campaign.get("player", {}) as Dictionary).has("futureSecret"), "commit response cannot bypass the sanitized cache")
 
 func _test_typed_error_fixture() -> void:
 	var decoded: Dictionary = DtoDecoder.decode_envelope(_fixture("state-conflict-error.json"))
