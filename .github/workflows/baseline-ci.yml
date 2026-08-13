@@ -39,5 +39,5 @@ jobs:
       - name: Verify immutable Sites baseline tag
         run: >-
           node scripts/verify-source-manifest.mjs
-          --treeish baseline/sites-v3-d4770f0
+          --treeish refs/tags/baseline/sites-v3-d4770f0
           --expected-commit 9f50bb68ae37ad0117022b844792b7bc121c9eb7

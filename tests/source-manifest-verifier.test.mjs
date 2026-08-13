@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,8 +31,9 @@ function git(repo, ...args) {
   return result.stdout.trim();
 }
 
-function createFixture() {
+function createFixture(context) {
   const repo = mkdtempSync(join(tmpdir(), "source-manifest-verifier-"));
+  context.after(() => rmSync(repo, { force: true, recursive: true }));
   git(repo, "init", "--quiet");
   git(repo, "config", "user.name", "Manifest Verifier Test");
   git(repo, "config", "user.email", "manifest-verifier@example.invalid");
@@ -72,15 +73,15 @@ function verify({ expectedCommit, manifest, repo, treeish = "HEAD" }) {
   return run(process.execPath, args);
 }
 
-test("passes when the committed mode, blob, and path match", () => {
-  const fixture = createFixture();
+test("passes when the committed mode, blob, and path match", (context) => {
+  const fixture = createFixture(context);
   const result = verify(fixture);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /1 source path matched/);
 });
 
-test("fails when a disposable committed blob changes", () => {
-  const fixture = createFixture();
+test("fails when a disposable committed blob changes", (context) => {
+  const fixture = createFixture(context);
   writeFileSync(join(fixture.repo, "sample.txt"), "changed\n", "utf8");
   git(fixture.repo, "add", "sample.txt");
   git(fixture.repo, "commit", "--quiet", "-m", "change blob");
@@ -90,8 +91,8 @@ test("fails when a disposable committed blob changes", () => {
   assert.match(result.stderr, /sample\.txt/);
 });
 
-test("fails when a disposable committed mode changes", () => {
-  const fixture = createFixture();
+test("fails when a disposable committed mode changes", (context) => {
+  const fixture = createFixture(context);
   git(fixture.repo, "update-index", "--chmod=+x", "sample.txt");
   git(fixture.repo, "commit", "--quiet", "-m", "change mode");
 
@@ -100,8 +101,8 @@ test("fails when a disposable committed mode changes", () => {
   assert.match(result.stderr, /sample\.txt/);
 });
 
-test("fails when a disposable committed path changes", () => {
-  const fixture = createFixture();
+test("fails when a disposable committed path changes", (context) => {
+  const fixture = createFixture(context);
   git(fixture.repo, "mv", "sample.txt", "renamed.txt");
   git(fixture.repo, "commit", "--quiet", "-m", "change path");
 
@@ -110,8 +111,8 @@ test("fails when a disposable committed path changes", () => {
   assert.match(result.stderr, /sample\.txt/);
 });
 
-test("verifies an immutable baseline commit instead of mutable HEAD", () => {
-  const fixture = createFixture();
+test("verifies an immutable baseline commit instead of mutable HEAD", (context) => {
+  const fixture = createFixture(context);
   const baselineCommit = git(fixture.repo, "rev-parse", "HEAD");
   git(fixture.repo, "tag", "-a", "baseline", "-m", "verified baseline", baselineCommit);
   writeFileSync(join(fixture.repo, "sample.txt"), "evolved\n", "utf8");
@@ -121,15 +122,15 @@ test("verifies an immutable baseline commit instead of mutable HEAD", () => {
   const result = verify({
     ...fixture,
     expectedCommit: baselineCommit,
-    treeish: "baseline",
+    treeish: "refs/tags/baseline",
   });
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, new RegExp(`resolved to commit ${baselineCommit}`));
 });
 
-test("fails when a treeish resolves to a different commit with the same source tree", () => {
-  const fixture = createFixture();
+test("fails when a treeish resolves to a different commit with the same source tree", (context) => {
+  const fixture = createFixture(context);
   const baselineCommit = git(fixture.repo, "rev-parse", "HEAD");
   git(fixture.repo, "commit", "--allow-empty", "--quiet", "-m", "retarget only");
   const movedCommit = git(fixture.repo, "rev-parse", "HEAD");
@@ -138,12 +139,14 @@ test("fails when a treeish resolves to a different commit with the same source t
   const result = verify({
     ...fixture,
     expectedCommit: baselineCommit,
-    treeish: "moved",
+    treeish: "refs/tags/moved",
   });
 
   assert.notEqual(result.status, 0);
   assert.match(
     result.stderr,
-    new RegExp(`Expected moved to resolve to commit ${baselineCommit}, got ${movedCommit}`),
+    new RegExp(
+      `Expected refs/tags/moved to resolve to commit ${baselineCommit}, got ${movedCommit}`,
+    ),
   );
 });
