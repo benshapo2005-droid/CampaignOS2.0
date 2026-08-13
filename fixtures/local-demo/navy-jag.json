@@ -1,0 +1,14 @@
+{
+  "fixtureVersion": 1,
+  "campaignId": "cmp-local-demo-navy-jag",
+  "create": {
+    "packId": "navy-jag-career",
+    "roleId": "junior-jag",
+    "displayName": "Alex Morgan",
+    "pronouns": "they/them",
+    "startAt": "2030-09-06T11:21:00.000Z",
+    "title": "Navy JAG Local Demo",
+    "location": "Regional Legal Service Office",
+    "briefing": "Review the assigned matter, coordinate dependencies, and prepare authoritative follow-through."
+  }
+}

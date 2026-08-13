@@ -61,6 +61,7 @@ type ServiceDependencies = {
   scheduler: ClockSchedulerAdapter;
   fileStorage?: FileStorageAdapter;
   aiOrchestrator?: (request: AIRequest) => Promise<AIProposal>;
+  campaignIdFactory?: () => string;
 };
 
 export class DefaultSimulationApplicationService implements SimulationApplicationService {
@@ -68,12 +69,14 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   private readonly scheduler: ClockSchedulerAdapter;
   private readonly fileStorage?: FileStorageAdapter;
   private readonly aiOrchestrator: (request: AIRequest) => Promise<AIProposal>;
+  private readonly campaignIdFactory: () => string;
 
   constructor(dependencies: ServiceDependencies) {
     this.persistence = dependencies.persistence;
     this.scheduler = dependencies.scheduler;
     this.fileStorage = dependencies.fileStorage;
     this.aiOrchestrator = dependencies.aiOrchestrator ?? orchestrateAI;
+    this.campaignIdFactory = dependencies.campaignIdFactory ?? newCampaignId;
   }
 
   async listCampaigns(actor: AuthenticatedActor): Promise<SimulationBootstrap> {
@@ -92,7 +95,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const owner = await this.persistence.resolveOwner(actor);
     const pack = getScenarioPack(command.packId);
     const campaign = createCampaign({
-      campaignId: newCampaignId(),
+      campaignId: this.campaignIdFactory(),
       pack,
       roleId: command.roleId,
       identity: { displayName: command.displayName, pronouns: command.pronouns },
