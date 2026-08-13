@@ -27,8 +27,9 @@ func _initialize() -> void:
 	_test_advance_request()
 	_test_general_action_draft_requires_renewed_admission_after_stale_state()
 	_test_all_pack_scene_compatibility_and_parity_view_models()
+	_test_document_submission_and_dependency_cancellation_compatibility()
 	if failures == 0:
-		print("Godot native tests passed: 17")
+		print("Godot native tests passed: 18")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -189,6 +190,22 @@ func _test_all_pack_scene_compatibility_and_parity_view_models() -> void:
 	_expect(ParityWorkspaceModel.dependency_rows(campaign) == ["Review due — pending — Supervisor"], "dependency view is built from role-safe summaries")
 	_expect(ParityWorkspaceModel.document_rows(campaign) == ["Draft advice — submitted — v1"], "document review is built from role-safe records")
 	_expect(ParityWorkspaceModel.document_body(campaign, "doc-1") == "Role-safe body", "document selection reveals only the sanitized body")
+
+func _test_document_submission_and_dependency_cancellation_compatibility() -> void:
+	var bootstrap: Dictionary = DtoDecoder.decode_campaign_list(_fixture("campaign-list-success.json"))
+	var packs: Array = (bootstrap.get("data", {}) as Dictionary).get("packs", [])
+	var congress: Dictionary = ParityWorkspaceModel.pack_by_identity(packs, "congressional-office", "0.1.0")
+	var diplomatic: Dictionary = ParityWorkspaceModel.pack_by_identity(packs, "diplomatic-crisis", "0.1.0")
+	_expect(ParityWorkspaceModel.submittable_action_for_kind(congress, "document").is_empty(), "preparation-only congressional document cannot be submitted")
+	_expect(ParityWorkspaceModel.submittable_action_for_kind(diplomatic, "document").get("commitActionId") == "send_cable", "diplomatic document resolves an authoritative submission target")
+	var campaign := {
+		"dependencySummaries": [
+			{"id": "pending-1", "status": "pending"},
+			{"id": "resolved-1", "status": "resolved"},
+			{"id": "cancelled-1", "status": "cancelled"},
+		],
+	}
+	_expect(ParityWorkspaceModel.pending_dependency_ids(campaign) == ["pending-1"], "only pending dependencies may be offered for cancellation")
 
 func _fixture(filename: String) -> Dictionary:
 	var file := FileAccess.open("res://tests/fixtures/%s" % filename, FileAccess.READ)

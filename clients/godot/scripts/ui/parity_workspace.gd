@@ -28,6 +28,7 @@ func _ready() -> void:
 	%ConfirmButton.pressed.connect(_confirm_pending)
 	%CancelPendingButton.pressed.connect(_cancel_pending)
 	%DocumentList.item_selected.connect(_show_document)
+	%DependencyList.item_selected.connect(_dependency_selected)
 	for label: String in ["15 minutes", "1 hour", "4 hours", "1 day"]:
 		%AdvanceMinutes.add_item(label)
 	for value: String in ["information_request", "delegated_work", "review", "approval", "rsvp", "callback", "external_decision"]:
@@ -48,9 +49,8 @@ func install(campaign: Dictionary, pack: Dictionary) -> void:
 
 func preparation_succeeded(preparation: Dictionary) -> void:
 	var action: Dictionary = preparation.get("action", {})
-	_pending_commit_action_id = str(action.get("commitActionId", action.get("actionId", _pending_action_id)))
-	if _pending_commit_action_id.is_empty():
-		_pending_commit_action_id = _pending_action_id
+	var commit_action_id: Variant = action.get("commitActionId")
+	_pending_commit_action_id = str(commit_action_id) if commit_action_id is String and not (commit_action_id as String).strip_edges().is_empty() else str(action.get("actionId", _pending_action_id))
 	_prepared = true
 	%ReviewStatus.text = "Prepared at authoritative version %s. Review the exact payload and confirm." % preparation.get("stateVersion", "?")
 	%ConfirmButton.disabled = false
@@ -140,10 +140,13 @@ func _prepare_cancel_dependency() -> void:
 		preparation_failed("Select a pending dependency to cancel.")
 		return
 	var dependency_id: String = str(%DependencyList.get_item_metadata(selected[0]))
+	if not Model.pending_dependency_ids(_campaign).has(dependency_id):
+		preparation_failed("Only a pending dependency can be cancelled.")
+		return
 	_begin_action(Model.action_by_id(_pack, "core.cancel_dependency"), {"dependencyId": dependency_id})
 
 func _prepare_document() -> void:
-	_begin_action(Model.action_for_kind(_pack, "document"), {
+	_begin_action(Model.submittable_action_for_kind(_pack, "document"), {
 		"title": %DocumentTitleEdit.text.strip_edges(),
 		"body": %DocumentDraftEdit.text.strip_edges(),
 		"kind": "submission",
@@ -205,9 +208,11 @@ func _update_dependencies() -> void:
 	var summaries: Array = _campaign.get("dependencySummaries", [])
 	for index in rows.size():
 		%DependencyList.add_item(rows[index])
-		%DependencyList.set_item_metadata(index, (summaries[index] as Dictionary).get("id", ""))
+		var summary := summaries[index] as Dictionary
+		%DependencyList.set_item_metadata(index, summary.get("id", ""))
+		%DependencyList.set_item_disabled(index, summary.get("status") != "pending")
 	%PrepareDependencyButton.disabled = _campaign.get("activeScene") is Dictionary
-	%PrepareCancelDependencyButton.disabled = summaries.is_empty() or _campaign.get("activeScene") is Dictionary
+	%PrepareCancelDependencyButton.disabled = true
 
 func _update_documents() -> void:
 	%DocumentList.clear()
@@ -218,8 +223,12 @@ func _update_documents() -> void:
 		%DocumentList.add_item(rows[index])
 		%DocumentList.set_item_metadata(index, (documents[index] as Dictionary).get("id", ""))
 	%DocumentBody.text = "Select a role-safe document to review."
-	%PrepareDocumentButton.disabled = Model.action_for_kind(_pack, "document").is_empty() or _campaign.get("activeScene") is Dictionary
+	%PrepareDocumentButton.disabled = Model.submittable_action_for_kind(_pack, "document").is_empty() or _campaign.get("activeScene") is Dictionary
 
 func _show_document(index: int) -> void:
 	var document_id: String = str(%DocumentList.get_item_metadata(index))
 	%DocumentBody.text = Model.document_body(_campaign, document_id)
+
+func _dependency_selected(index: int) -> void:
+	var dependency_id: String = str(%DependencyList.get_item_metadata(index))
+	%PrepareCancelDependencyButton.disabled = not Model.pending_dependency_ids(_campaign).has(dependency_id) or _campaign.get("activeScene") is Dictionary
