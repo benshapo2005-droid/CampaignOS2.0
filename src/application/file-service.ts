@@ -9,6 +9,18 @@ import { CampaignNotFoundError } from "./errors.ts";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
+export class FileValidationError extends Error {
+  readonly code = "FILE_VALIDATION_FAILED";
+}
+
+export class StoredFileNotFoundError extends Error {
+  readonly code = "FILE_NOT_FOUND";
+}
+
+export class FileStorageUnavailableError extends Error {
+  readonly code = "FILE_STORAGE_UNAVAILABLE";
+}
+
 export type UploadFileCommand = {
   campaignId: string;
   filename: string;
@@ -35,9 +47,9 @@ export class FileApplicationService {
   }
 
   async upload(actor: AuthenticatedActor, command: UploadFileCommand): Promise<StoredFileMetadata> {
-    if (!command.filename.trim()) throw new Error("filename is required");
-    if (command.bytes.byteLength === 0) throw new Error("File is empty");
-    if (command.bytes.byteLength > MAX_FILE_BYTES) throw new Error("File exceeds the 25 MiB limit");
+    if (!command.filename.trim()) throw new FileValidationError("filename is required");
+    if (command.bytes.byteLength === 0) throw new FileValidationError("File is empty");
+    if (command.bytes.byteLength > MAX_FILE_BYTES) throw new FileValidationError("File exceeds the 25 MiB limit");
     const ownerId = await this.authorizeCampaign(actor, command.campaignId);
     const fileId = `file-${crypto.randomUUID()}`;
     const now = new Date().toISOString();
@@ -59,40 +71,68 @@ export class FileApplicationService {
     try {
       await this.dependencies.fileStorage.storeFile(record.objectKey, command.bytes, record.contentType);
     } catch (error) {
-      await this.dependencies.persistence.markStoredFileFailed(ownerId, command.campaignId, fileId);
-      throw error;
+      try {
+        await this.dependencies.persistence.markStoredFileFailed(ownerId, command.campaignId, fileId);
+      } catch {
+        // The R2 failure remains authoritative; the pending record is recoverable metadata.
+      }
+      throw new FileStorageUnavailableError("File bytes could not be stored", { cause: error });
     }
     try {
       return publicMetadata(
         await this.dependencies.persistence.finalizeStoredFile(ownerId, command.campaignId, fileId),
       );
     } catch (error) {
-      await this.dependencies.fileStorage.deleteFile(record.objectKey);
+      try {
+        await this.dependencies.fileStorage.deleteFile(record.objectKey);
+      } catch {
+        // Preserve the original metadata finalization failure.
+      }
       try {
         await this.dependencies.persistence.markStoredFileFailed(ownerId, command.campaignId, fileId);
       } catch {
         // The original finalization failure remains the authoritative error.
       }
-      throw error;
+      throw new FileStorageUnavailableError("File metadata could not be finalized", { cause: error });
     }
   }
 
   async download(actor: AuthenticatedActor, campaignId: string, fileId: string) {
     const ownerId = await this.authorizeCampaign(actor, campaignId);
     const record = await this.dependencies.persistence.loadStoredFile(ownerId, campaignId, fileId);
-    if (!record || record.status !== "available") throw new Error("Stored file not found");
-    const object = await this.dependencies.fileStorage.loadFile(record.objectKey);
-    if (!object) throw new Error("Stored file bytes are unavailable");
+    if (!record || record.status !== "available") throw new StoredFileNotFoundError("Stored file not found");
+    let object;
+    try {
+      object = await this.dependencies.fileStorage.loadFile(record.objectKey);
+    } catch (error) {
+      throw new FileStorageUnavailableError("Stored file bytes are unavailable", { cause: error });
+    }
+    if (!object) throw new FileStorageUnavailableError("Stored file bytes are unavailable");
     return { metadata: publicMetadata(record), bytes: object.bytes };
   }
 
   async delete(actor: AuthenticatedActor, campaignId: string, fileId: string): Promise<void> {
     const ownerId = await this.authorizeCampaign(actor, campaignId);
     const record = await this.dependencies.persistence.loadStoredFile(ownerId, campaignId, fileId);
-    if (!record) throw new Error("Stored file not found");
+    if (!record) throw new StoredFileNotFoundError("Stored file not found");
     if (record.status === "deleted") return;
-    await this.dependencies.fileStorage.deleteFile(record.objectKey);
-    await this.dependencies.persistence.markStoredFileDeleted(ownerId, campaignId, fileId);
+    if (record.status !== "deleting") {
+      try {
+        await this.dependencies.persistence.beginStoredFileDeletion(ownerId, campaignId, fileId);
+      } catch (error) {
+        throw new FileStorageUnavailableError("File deletion could not begin", { cause: error });
+      }
+    }
+    try {
+      await this.dependencies.fileStorage.deleteFile(record.objectKey);
+    } catch (error) {
+      throw new FileStorageUnavailableError("File bytes could not be deleted", { cause: error });
+    }
+    try {
+      await this.dependencies.persistence.markStoredFileDeleted(ownerId, campaignId, fileId);
+    } catch (error) {
+      throw new FileStorageUnavailableError("File deletion could not be finalized", { cause: error });
+    }
   }
 
   private async authorizeCampaign(actor: AuthenticatedActor, campaignId: string) {

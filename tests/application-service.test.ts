@@ -9,7 +9,9 @@ import type { AuthenticatedActor } from "../src/adapters/authentication.ts";
 import { commitAction, createCampaign } from "../src/kernel/index.ts";
 import type { CampaignState } from "../src/kernel/types.ts";
 import { addMinutes } from "../src/kernel/util.ts";
+import { fingerprint } from "../src/kernel/util.ts";
 import { getScenarioPack } from "../src/scenario/registry.ts";
+import type { AIProposal, AIRequest } from "../src/ai/types.ts";
 
 const actor: AuthenticatedActor = {
   id: "owner-1",
@@ -51,6 +53,7 @@ class MemoryPersistence implements PersistenceAdapter {
   async createStoredFile(): Promise<void> { throw new Error("not used by simulation service tests"); }
   async finalizeStoredFile(): Promise<StoredFileRecord> { throw new Error("not used by simulation service tests"); }
   async markStoredFileFailed(): Promise<void> { throw new Error("not used by simulation service tests"); }
+  async beginStoredFileDeletion(): Promise<void> { throw new Error("not used by simulation service tests"); }
   async markStoredFileDeleted(): Promise<void> { throw new Error("not used by simulation service tests"); }
   async checkHealth(): Promise<PersistenceHealth> { return { ok: true }; }
 }
@@ -65,10 +68,11 @@ function campaignFixture() {
   });
 }
 
-function service(store: PersistenceAdapter) {
+function service(store: PersistenceAdapter, aiOrchestrator?: (request: AIRequest) => Promise<AIProposal>) {
   return new DefaultSimulationApplicationService({
     persistence: store,
     scheduler: new CatchUpClockSchedulerAdapter(),
+    aiOrchestrator,
   });
 }
 
@@ -129,6 +133,270 @@ test("developer diagnostics are a separate projection and never include hidden v
   assert.ok(Array.isArray(snapshot.actionReceipts));
   assert.equal(JSON.stringify(snapshot).includes("withhold approval"), false);
   assert.equal("hiddenGMState" in snapshot, false);
+});
+
+test("preparation fails closed when the campaign pack version is not installed", async () => {
+  const campaign = campaignFixture();
+  campaign.scenarioPackVersion = "99.0.0";
+  const store = new MemoryPersistence(campaign);
+
+  await assert.rejects(
+    () => service(store).prepareAction(actor, campaign.campaignId, "reply_message"),
+    /Scenario Pack version is not installed: navy-jag-career@99\.0\.0/,
+  );
+});
+
+test("player export contains only the role-safe campaign projection", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+
+  const serialized = await service(store).exportPlayerCampaign(actor, "cmp-application");
+  const exported = JSON.parse(serialized) as Record<string, unknown>;
+  const campaign = exported.campaign as Record<string, unknown>;
+
+  assert.equal(exported.format, "simulation-os-player-export");
+  assert.equal(exported.formatVersion, 1);
+  assert.equal(campaign.campaignId, "cmp-application");
+  assert.equal("scheduledEvents" in campaign, false);
+  assert.equal("eventLog" in campaign, false);
+  assert.equal("actionReceipts" in campaign, false);
+  assert.equal(JSON.stringify(exported).includes("withhold approval"), false);
+});
+
+test("AI context resolves selected records from authoritative player-visible state", async () => {
+  const campaign = campaignFixture();
+  const selectedRecordId = campaign.records.messages[0]?.id;
+  assert.ok(selectedRecordId);
+  const store = new MemoryPersistence(campaign);
+
+  const proposal = await service(store).requestAI(actor, {
+    campaignId: campaign.campaignId,
+    role: "workAssistant",
+    task: "Draft a response based on this record.",
+    context: { selectedRecordId },
+  });
+
+  assert.ok(proposal.contextSummary.fieldsShared.includes("selectedRecord"));
+  await assert.rejects(
+    () => service(store).requestAI(actor, {
+      campaignId: campaign.campaignId,
+      role: "workAssistant",
+      task: "Use a missing record.",
+      context: { selectedRecordId: "record-not-visible" },
+    }),
+    /Selected record is not available/,
+  );
+});
+
+test("player-facing AI receives only player-visible recent events", async () => {
+  const committed = commitAction(campaignFixture(), getScenarioPack("navy-jag-career"), {
+    actionId: "send_message",
+    expectedVersion: 0,
+    idempotencyKey: "ai-visible-event",
+    confirmed: true,
+    payload: { subject: "Visible", body: "Player-visible event." },
+  }).campaign;
+  const visible = committed.eventLog.at(-1);
+  assert.ok(visible);
+  committed.eventLog.push({
+    ...structuredClone(visible),
+    id: "evt-hidden-ai-context",
+    visibility: "developer",
+    payload: { gmSecret: "must not enter player-facing AI context" },
+  });
+  let captured: AIRequest | undefined;
+  const aiOrchestrator = async (request: AIRequest): Promise<AIProposal> => {
+    captured = structuredClone(request);
+    return {
+      role: request.role,
+      authority: "proposal_only",
+      provider: "test",
+      modelRole: "test",
+      output: {},
+      contextSummary: { fieldsShared: Object.keys(request.context), hiddenStateIncluded: false },
+    };
+  };
+
+  await service(new MemoryPersistence(committed), aiOrchestrator).requestAI(actor, {
+    campaignId: committed.campaignId,
+    role: "workAssistant",
+    task: "Review recent activity.",
+  });
+
+  assert.ok(captured);
+  assert.equal(JSON.stringify(captured.context).includes("must not enter"), false);
+  assert.equal((captured.context.recentEvents ?? []).every((event) =>
+    typeof event === "object" && event !== null && "visibility" in event && event.visibility === "player"
+  ), true);
+});
+
+test("prepared actions and clock mutations are revalidated against authoritative version", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+  const application = service(store);
+  const preparation = await application.prepareAction(actor, "cmp-application", "send_message");
+
+  await application.commit(actor, {
+    campaignId: "cmp-application",
+    actionId: preparation.action.commitActionId ?? preparation.action.actionId,
+    expectedVersion: preparation.stateVersion,
+    idempotencyKey: "prepared-first-commit",
+    confirmed: true,
+    payload: { subject: "First", body: "Committed after preparation." },
+  });
+
+  await assert.rejects(
+    () => application.commit(actor, {
+      campaignId: "cmp-application",
+      actionId: preparation.action.commitActionId ?? preparation.action.actionId,
+      expectedVersion: preparation.stateVersion,
+      idempotencyKey: "prepared-stale-commit",
+      confirmed: true,
+      payload: { subject: "Stale", body: "Must be prepared again." },
+    }),
+    /current version 1/,
+  );
+
+  await assert.rejects(
+    () => application.advanceTime(actor, {
+      campaignId: "cmp-application",
+      expectedVersion: 0,
+      minutes: 60,
+      idempotencyKey: "stale-clock-advance",
+    }),
+    /current version 1/,
+  );
+});
+
+test("a lost clock response can replay without advancing time twice", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+  const application = service(store);
+  const command = {
+    campaignId: "cmp-application",
+    expectedVersion: 0,
+    minutes: 60,
+    idempotencyKey: "clock-lost-response",
+  };
+
+  const first = await application.advanceTime(actor, command);
+  const replay = await application.advanceTime(actor, command);
+
+  assert.equal(first.replayed, false);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.campaign.stateVersion, 1);
+  assert.equal(replay.campaign.clock.ts, first.campaign.clock.ts);
+});
+
+test("a lost clock save response reloads and returns the exact replay", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+  store.conflictAfterSaving = true;
+
+  const response = await service(store).advanceTime(actor, {
+    campaignId: "cmp-application",
+    expectedVersion: 0,
+    minutes: 60,
+    idempotencyKey: "clock-lost-save-response",
+  });
+
+  assert.equal(response.replayed, true);
+  assert.equal(response.receipt.idempotencyKey, "clock-lost-save-response");
+  assert.equal(response.campaign.stateVersion, 1);
+});
+
+test("scene retry admission replays before invoking AI again", async () => {
+  const pack = getScenarioPack("navy-jag-career");
+  const started = commitAction(campaignFixture(), pack, {
+    actionId: "start_call",
+    expectedVersion: 0,
+    idempotencyKey: "scene-admission-start",
+    confirmed: true,
+    payload: { participant: "Supervisor", purpose: "Case review" },
+  }).campaign;
+  let calls = 0;
+  const aiOrchestrator = async (request: AIRequest): Promise<AIProposal> => {
+    calls += 1;
+    return {
+      role: request.role,
+      authority: "proposal_only",
+      provider: "test",
+      modelRole: "test",
+      output: { npcText: `Nondeterministic response ${calls}` },
+      contextSummary: { fieldsShared: Object.keys(request.context), hiddenStateIncluded: false },
+    };
+  };
+  const application = service(new MemoryPersistence(started), aiOrchestrator);
+  const command = {
+    campaignId: started.campaignId,
+    actionId: "core.scene_turn",
+    expectedVersion: 1,
+    idempotencyKey: "scene-admission-turn",
+    confirmed: false,
+    payload: { playerText: "Can the review finish today?" },
+  };
+
+  const first = await application.commit(actor, command);
+  const replay = await application.commit(actor, command);
+
+  assert.equal(first.replayed, false);
+  assert.equal(replay.replayed, true);
+  assert.equal(calls, 1);
+  await assert.rejects(
+    () => application.commit(actor, { ...command, payload: { playerText: "Changed retry payload" } }),
+    /already used for a different payload/,
+  );
+  assert.equal(calls, 1);
+});
+
+test("scene retry admission supports legacy receipts that fingerprinted server dialogue", async () => {
+  const pack = getScenarioPack("navy-jag-career");
+  const started = commitAction(campaignFixture(), pack, {
+    actionId: "start_call",
+    expectedVersion: 0,
+    idempotencyKey: "legacy-scene-start",
+    confirmed: true,
+    payload: { participant: "Supervisor", purpose: "Case review" },
+  }).campaign;
+  const legacyPayload = { playerText: "Can the review finish today?", npcText: "Legacy committed reply" };
+  const committed = commitAction(started, pack, {
+    actionId: "core.scene_turn",
+    expectedVersion: 1,
+    idempotencyKey: "legacy-scene-turn",
+    confirmed: false,
+    trustedServerFields: ["npcText"],
+    payload: legacyPayload,
+  }).campaign;
+  const receipt = committed.actionReceipts.at(-1);
+  assert.ok(receipt);
+  receipt.requestFingerprint = fingerprint({ actionId: "core.scene_turn", payload: legacyPayload });
+  let aiCalls = 0;
+  const aiOrchestrator = async (request: AIRequest): Promise<AIProposal> => {
+    aiCalls += 1;
+    return {
+      role: request.role,
+      authority: "proposal_only",
+      provider: "test",
+      modelRole: "test",
+      output: { npcText: "must not run" },
+      contextSummary: { fieldsShared: [], hiddenStateIncluded: false },
+    };
+  };
+  const application = service(new MemoryPersistence(committed), aiOrchestrator);
+  const command = {
+    campaignId: committed.campaignId,
+    actionId: "core.scene_turn",
+    expectedVersion: 1,
+    idempotencyKey: "legacy-scene-turn",
+    confirmed: false,
+    payload: { playerText: "Can the review finish today?" },
+  };
+
+  const replay = await application.commit(actor, command);
+
+  assert.equal(replay.replayed, true);
+  assert.equal(aiCalls, 0);
+  await assert.rejects(
+    () => application.commit(actor, { ...command, payload: { playerText: "Changed legacy retry" } }),
+    /already used for a different payload/,
+  );
+  assert.equal(aiCalls, 0);
 });
 
 test("scene turns ignore browser-supplied NPC dialogue and use validated orchestration output", async () => {

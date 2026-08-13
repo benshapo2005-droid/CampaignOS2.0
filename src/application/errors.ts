@@ -5,3 +5,7 @@ export class CampaignNotFoundError extends Error {
 export class StorageUnavailableError extends Error {
   readonly code = "STORAGE_UNAVAILABLE";
 }
+
+export class NativeCapabilityUnavailableError extends Error {
+  readonly code = "NATIVE_CAPABILITY_UNAVAILABLE";
+}

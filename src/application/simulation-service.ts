@@ -3,18 +3,21 @@ import type { ClockSchedulerAdapter } from "../adapters/clock-scheduler.ts";
 import type { FileStorageAdapter } from "../adapters/file-storage.ts";
 import type { CampaignSummary, PersistenceAdapter } from "../adapters/persistence.ts";
 import { orchestrateAI } from "../ai/orchestrator.ts";
-import type { AIProposal } from "../ai/types.ts";
+import type { AIProposal, AIRequest } from "../ai/types.ts";
 import {
   StateConflictError,
   commitAction,
   createCampaign,
   exportCampaign,
+  findActionReplay,
   importCampaign,
   projectForDeveloper,
   projectForPlayer,
 } from "../kernel/index.ts";
 import type { ActionReceipt } from "../kernel/types.ts";
 import type { DeveloperSnapshot, PlayerCampaignProjection } from "../projections/types.ts";
+import { getPreparationDescriptor, type PreparationDescriptor } from "../registries/preparation.ts";
+import { ActionValidationError } from "../rules/action-validation.ts";
 import { getScenarioPack, scenarioPacks } from "../scenario/registry.ts";
 import { buildCapabilityReport, hiddenStateBoundary } from "./capabilities.ts";
 import type { AdvanceTimeCommand, AICommand, CommitCommand, CreateCampaignCommand } from "./commands.ts";
@@ -33,14 +36,22 @@ export type CommitResponse = {
   replayed: boolean;
 };
 
+export type ActionPreparation = {
+  campaignId: string;
+  stateVersion: number;
+  action: PreparationDescriptor;
+};
+
 export interface SimulationApplicationService {
   listCampaigns(actor: AuthenticatedActor): Promise<SimulationBootstrap>;
   createCampaign(actor: AuthenticatedActor, command: CreateCampaignCommand): Promise<PlayerCampaignProjection>;
   openCampaign(actor: AuthenticatedActor, campaignId: string): Promise<PlayerCampaignProjection>;
+  prepareAction(actor: AuthenticatedActor, campaignId: string, actionId: string): Promise<ActionPreparation>;
   commit(actor: AuthenticatedActor, command: CommitCommand): Promise<CommitResponse>;
   advanceTime(actor: AuthenticatedActor, command: AdvanceTimeCommand): Promise<CommitResponse>;
   requestAI(actor: AuthenticatedActor, command: AICommand): Promise<AIProposal>;
   getDeveloperSnapshot(actor: AuthenticatedActor, campaignId: string): Promise<DeveloperSnapshot>;
+  exportPlayerCampaign(actor: AuthenticatedActor, campaignId: string): Promise<string>;
   exportCampaign(actor: AuthenticatedActor, campaignId: string): Promise<string>;
   importCampaign(actor: AuthenticatedActor, serialized: string): Promise<PlayerCampaignProjection>;
 }
@@ -49,17 +60,20 @@ type ServiceDependencies = {
   persistence: PersistenceAdapter;
   scheduler: ClockSchedulerAdapter;
   fileStorage?: FileStorageAdapter;
+  aiOrchestrator?: (request: AIRequest) => Promise<AIProposal>;
 };
 
 export class DefaultSimulationApplicationService implements SimulationApplicationService {
   private readonly persistence: PersistenceAdapter;
   private readonly scheduler: ClockSchedulerAdapter;
   private readonly fileStorage?: FileStorageAdapter;
+  private readonly aiOrchestrator: (request: AIRequest) => Promise<AIProposal>;
 
   constructor(dependencies: ServiceDependencies) {
     this.persistence = dependencies.persistence;
     this.scheduler = dependencies.scheduler;
     this.fileStorage = dependencies.fileStorage;
+    this.aiOrchestrator = dependencies.aiOrchestrator ?? orchestrateAI;
   }
 
   async listCampaigns(actor: AuthenticatedActor): Promise<SimulationBootstrap> {
@@ -94,6 +108,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   async openCampaign(actor: AuthenticatedActor, campaignId: string): Promise<PlayerCampaignProjection> {
     const owner = await this.persistence.resolveOwner(actor);
     let campaign = await this.requireCampaign(owner.id, campaignId);
+    getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion);
     if (this.scheduler.hasDueEvents(campaign)) {
       const expectedVersion = campaign.stateVersion;
       const result = this.scheduler.advance(campaign, 0, `catch-up-open-${campaign.stateVersion}-${campaign.clock.lastEvaluationAt}`);
@@ -104,11 +119,25 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     return projectForPlayer(campaign);
   }
 
+  async prepareAction(actor: AuthenticatedActor, campaignId: string, actionId: string): Promise<ActionPreparation> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const campaign = await this.requireCampaign(owner.id, campaignId);
+    const pack = getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion);
+    return {
+      campaignId: campaign.campaignId,
+      stateVersion: campaign.stateVersion,
+      action: getPreparationDescriptor(pack, actionId),
+    };
+  }
+
   async commit(actor: AuthenticatedActor, command: CommitCommand): Promise<CommitResponse> {
     const owner = await this.persistence.resolveOwner(actor);
     const current = await this.requireCampaign(owner.id, command.campaignId);
-    const pack = getScenarioPack(current.scenarioPackId);
-    const request = await this.prepareTrustedCommit(current, command);
+    const pack = getScenarioPack(current.scenarioPackId, current.scenarioPackVersion);
+    const clientRequest = this.prepareClientCommit(command);
+    const replayReceipt = findActionReplay(current, clientRequest);
+    if (replayReceipt) return this.commitResponse(current, replayReceipt, true);
+    const request = await this.prepareTrustedCommit(current, clientRequest);
     const result = commitAction(current, pack, request);
     if (!result.replayed) {
       const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
@@ -126,9 +155,17 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const owner = await this.persistence.resolveOwner(actor);
     const current = await this.requireCampaign(owner.id, command.campaignId);
     const result = this.scheduler.advance(current, command.minutes, command.idempotencyKey);
+    if (!result.replayed && current.stateVersion !== command.expectedVersion) {
+      throw new StateConflictError(current.stateVersion);
+    }
     if (!result.replayed) {
       const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
-      if (!saved) throw new StateConflictError((await this.requireCampaign(owner.id, command.campaignId)).stateVersion);
+      if (!saved) {
+        const latest = await this.requireCampaign(owner.id, command.campaignId);
+        const replay = this.scheduler.advance(latest, command.minutes, command.idempotencyKey);
+        if (!replay.replayed) throw new StateConflictError(latest.stateVersion);
+        return this.commitResponse(replay.campaign, replay.receipt, true);
+      }
     }
     return this.commitResponse(result.campaign, result.receipt, result.replayed);
   }
@@ -136,24 +173,30 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   async requestAI(actor: AuthenticatedActor, command: AICommand): Promise<AIProposal> {
     const owner = await this.persistence.resolveOwner(actor);
     const campaign = await this.requireCampaign(owner.id, command.campaignId);
-    const pack = getScenarioPack(campaign.scenarioPackId);
+    const pack = getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion);
     const hiddenGMState = command.role === "director"
       ? await this.persistence.loadHiddenGMState(owner.id, command.campaignId)
       : undefined;
     const role = pack.roles.find((candidate) => candidate.id === campaign.player.roleId);
-    return orchestrateAI({
+    const selectedRecord = command.context?.selectedRecordId
+      ? resolvePlayerVisibleRecord(campaign, command.context.selectedRecordId)
+      : undefined;
+    const recentEvents = command.role === "director"
+      ? campaign.eventLog
+      : campaign.eventLog.filter((event) => event.visibility === "player");
+    return this.aiOrchestrator({
       role: command.role,
       task: command.task,
       context: {
         simulationTime: campaign.clock.ts,
         playerRole: campaign.player.roleTitle,
-        selectedRecord: command.context?.selectedRecord,
-        recentEvents: campaign.eventLog.slice(-8),
+        selectedRecord,
+        recentEvents: recentEvents.slice(-8),
         availableActions: pack.actions.map(({ id, label, category }) => ({ id, label, category })),
         authorityTags: role?.authorityTags ?? [],
         knowledge: campaign.knowledge.filter((item) => item.classification !== "RESTRICTED").slice(-8),
-        participant: typeof command.context?.participant === "string" ? command.context.participant : undefined,
-        purpose: typeof command.context?.purpose === "string" ? command.context.purpose : undefined,
+        participant: command.context?.participant,
+        purpose: command.context?.purpose,
         hiddenGMState,
       },
     });
@@ -164,7 +207,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const campaign = await this.requireCampaign(owner.id, campaignId);
     return projectForDeveloper(
       campaign,
-      getScenarioPack(campaign.scenarioPackId),
+      getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion),
       buildCapabilityReport(actor, await this.persistence.checkHealth(), await this.fileHealth()),
       hiddenStateBoundary(),
     );
@@ -173,6 +216,17 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   async exportCampaign(actor: AuthenticatedActor, campaignId: string) {
     const owner = await this.persistence.resolveOwner(actor);
     return exportCampaign(await this.requireCampaign(owner.id, campaignId));
+  }
+
+  async exportPlayerCampaign(actor: AuthenticatedActor, campaignId: string) {
+    const owner = await this.persistence.resolveOwner(actor);
+    const campaign = await this.requireCampaign(owner.id, campaignId);
+    return JSON.stringify({
+      format: "simulation-os-player-export",
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      campaign: projectForPlayer(campaign),
+    });
   }
 
   async importCampaign(actor: AuthenticatedActor, serialized: string): Promise<PlayerCampaignProjection> {
@@ -189,14 +243,23 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     return campaign;
   }
 
-  private async prepareTrustedCommit(campaign: Awaited<ReturnType<DefaultSimulationApplicationService["requireCampaign"]>>, command: CommitCommand) {
+  private prepareClientCommit(command: CommitCommand): CommitCommand {
     const payload = structuredClone(command.payload);
     delete payload.npcText;
-    if (command.actionId !== "core.scene_turn") return { ...command, payload, trustedServerFields: [] };
+    return {
+      ...command,
+      payload,
+      trustedServerFields: command.actionId === "core.scene_turn" ? ["npcText"] : [],
+    };
+  }
+
+  private async prepareTrustedCommit(campaign: Awaited<ReturnType<DefaultSimulationApplicationService["requireCampaign"]>>, command: CommitCommand) {
+    if (command.actionId !== "core.scene_turn") return command;
+    const payload = command.payload;
     if (!campaign.activeScene) throw new Error("No live scene is active");
     const playerText = typeof payload.playerText === "string" ? payload.playerText.trim() : "";
     if (!playerText) throw new Error("playerText is required");
-    const proposal = await orchestrateAI({
+    const proposal = await this.aiOrchestrator({
       role: "sceneActor",
       task: playerText,
       context: {
@@ -210,7 +273,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     });
     const npcText = proposal.output.npcText;
     if (typeof npcText !== "string" || !npcText.trim()) throw new Error("Scene Actor returned an invalid NPC response");
-    return { ...command, payload: { ...payload, npcText: npcText.trim() }, trustedServerFields: ["npcText"] };
+    return { ...command, payload: { ...payload, npcText: npcText.trim() } };
   }
 
   private commitResponse(campaign: Parameters<typeof projectForPlayer>[0], receipt: ActionReceipt, replayed: boolean): CommitResponse {
@@ -233,4 +296,22 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
 function newCampaignId() { return `cmp-${crypto.randomUUID()}`; }
 function defaultHiddenGMState(scenarioPackId: string) {
   return { engineSchemaVersion: 1, scenarioPackId, npcMotives: {}, privateClocks: [], futurePlans: [] };
+}
+
+function resolvePlayerVisibleRecord(campaign: Parameters<typeof projectForPlayer>[0], selectedRecordId: string) {
+  const projection = projectForPlayer(campaign);
+  const collections: unknown[][] = [
+    ...Object.values(projection.records),
+    projection.knowledge,
+    projection.timeline,
+    projection.dependencySummaries,
+  ];
+  for (const collection of collections) {
+    const record = collection.find((candidate) =>
+      typeof candidate === "object" && candidate !== null && "id" in candidate && candidate.id === selectedRecordId
+    );
+    if (record) return structuredClone(record);
+  }
+  if (projection.activeScene?.id === selectedRecordId) return structuredClone(projection.activeScene);
+  throw new ActionValidationError("REFERENCE_NOT_VISIBLE", "Selected record is not available to the player");
 }

@@ -4,7 +4,7 @@ import test from "node:test";
 import type { AuthenticatedActor } from "../src/adapters/authentication.ts";
 import type { FileStorageAdapter, FileStorageHealth } from "../src/adapters/file-storage.ts";
 import { MemoryPersistenceAdapter } from "../src/adapters/memory-persistence.ts";
-import { FileApplicationService } from "../src/application/file-service.ts";
+import { FileApplicationService, FileStorageUnavailableError } from "../src/application/file-service.ts";
 import { createCampaign } from "../src/kernel/index.ts";
 import { getScenarioPack } from "../src/scenario/registry.ts";
 
@@ -79,6 +79,44 @@ test("a failed finalization compensates by deleting the R2 object", async () => 
   assert.equal(storage.objects.size, 0);
 });
 
+test("an interrupted R2 deletion is durably marked and retry-recoverable", async () => {
+  const persistence = new DeletionFinalizationFailurePersistence({ ownerIdFactory: () => "owner-files" });
+  const storage = new MemoryFileStorage();
+  await seed(persistence);
+  const service = new FileApplicationService({ persistence, fileStorage: storage });
+  const file = await service.upload(actor, {
+    campaignId: "cmp-files",
+    filename: "briefing.txt",
+    contentType: "text/plain",
+    bytes: new TextEncoder().encode("private").buffer,
+  });
+
+  await assert.rejects(() => service.delete(actor, "cmp-files", file.id), FileStorageUnavailableError);
+  assert.equal(storage.objects.size, 0);
+  assert.equal((await service.list(actor, "cmp-files"))[0]?.status, "deleting");
+  assert.equal((await persistence.loadStoredFile("owner-files", "cmp-files", file.id))?.status, "deleting");
+
+  await service.delete(actor, "cmp-files", file.id);
+  assert.equal((await persistence.loadStoredFile("owner-files", "cmp-files", file.id))?.status, "deleted");
+});
+
+test("a lost successful deletion response is idempotent on retry", async () => {
+  const persistence = new LostDeletionResponsePersistence({ ownerIdFactory: () => "owner-files" });
+  const storage = new MemoryFileStorage();
+  await seed(persistence);
+  const service = new FileApplicationService({ persistence, fileStorage: storage });
+  const file = await service.upload(actor, {
+    campaignId: "cmp-files",
+    filename: "briefing.txt",
+    contentType: "text/plain",
+    bytes: new TextEncoder().encode("private").buffer,
+  });
+
+  await assert.rejects(() => service.delete(actor, "cmp-files", file.id), FileStorageUnavailableError);
+  await service.delete(actor, "cmp-files", file.id);
+  assert.equal((await persistence.loadStoredFile("owner-files", "cmp-files", file.id))?.status, "deleted");
+});
+
 class MemoryFileStorage implements FileStorageAdapter {
   readonly objects = new Map<string, { bytes: ArrayBuffer; contentType: string }>();
 
@@ -103,6 +141,30 @@ class MemoryFileStorage implements FileStorageAdapter {
 class FinalizationFailurePersistence extends MemoryPersistenceAdapter {
   override async finalizeStoredFile(): Promise<never> {
     throw new Error("Could not finalize file metadata");
+  }
+}
+
+class DeletionFinalizationFailurePersistence extends MemoryPersistenceAdapter {
+  private failNextDeletionFinalization = true;
+
+  override async markStoredFileDeleted(ownerId: string, campaignId: string, fileId: string): Promise<void> {
+    if (this.failNextDeletionFinalization) {
+      this.failNextDeletionFinalization = false;
+      throw new Error("metadata deletion interrupted");
+    }
+    return super.markStoredFileDeleted(ownerId, campaignId, fileId);
+  }
+}
+
+class LostDeletionResponsePersistence extends MemoryPersistenceAdapter {
+  private loseNextResponse = true;
+
+  override async markStoredFileDeleted(ownerId: string, campaignId: string, fileId: string): Promise<void> {
+    await super.markStoredFileDeleted(ownerId, campaignId, fileId);
+    if (this.loseNextResponse) {
+      this.loseNextResponse = false;
+      throw new Error("response lost after deletion");
+    }
   }
 }
 

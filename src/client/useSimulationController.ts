@@ -143,6 +143,7 @@ export function useSimulationController() {
       const data = await apiPost<{ campaign: PlayerCampaignProjection }>({
         operation: "advance",
         campaignId: campaign.campaignId,
+        expectedVersion: campaign.stateVersion,
         minutes,
         idempotencyKey: `advance-${crypto.randomUUID()}`,
       });

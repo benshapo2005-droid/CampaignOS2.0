@@ -4,7 +4,16 @@ import test from "node:test";
 import { commitAction, createCampaign } from "../src/kernel/index.ts";
 import * as actionDefinitions from "../src/registries/action-handlers.ts";
 import { ActionValidationError } from "../src/rules/action-validation.ts";
-import { getScenarioPack } from "../src/scenario/registry.ts";
+import { getScenarioPack, ScenarioPackVersionUnavailableError } from "../src/scenario/registry.ts";
+
+test("scenario pack lookup can require an exact installed version", () => {
+  assert.equal(getScenarioPack("navy-jag-career", "0.1.0").version, "0.1.0");
+  assert.throws(() => getScenarioPack("navy-jag-career", "99.0.0"), (error: unknown) =>
+    error instanceof ScenarioPackVersionUnavailableError &&
+    error.code === "SCENARIO_PACK_VERSION_UNAVAILABLE" &&
+    /navy-jag-career@99\.0\.0/.test(error.message)
+  );
+});
 
 function campaignFixture() {
   const pack = getScenarioPack("congressional-office");

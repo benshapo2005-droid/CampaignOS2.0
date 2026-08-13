@@ -25,6 +25,8 @@ function serviceFixture() {
     async createCampaign() { return projectForPlayer(campaign); },
     async importCampaign() { return projectForPlayer(campaign); },
     async exportCampaign() { return "{}"; },
+    async exportPlayerCampaign() { return "{}"; },
+    async prepareAction() { throw new Error("not used"); },
     async commit() { throw new Error("not used"); },
     async advanceTime() { throw new Error("not used"); },
     async requestAI() { throw new Error("not used"); },
