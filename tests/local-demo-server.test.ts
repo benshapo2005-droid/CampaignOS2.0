@@ -69,10 +69,13 @@ test("request logs exclude headers and bodies", async (t) => {
   const server = await startLocalDemoServer({ port: 0, logger: (entry) => entries.push(entry) });
   t.after(() => server.close());
 
+  const bearerMarker = "Bearer log-redaction-header-marker-7a6b";
+  const bodyMarker = "log-redaction-body-marker-3f2d";
+
   await fetch(`${server.origin}/api/v1/unknown`, {
     method: "POST",
-    headers: { authorization: "Bearer header-secret" },
-    body: JSON.stringify({ token: "body-secret" }),
+    headers: { authorization: bearerMarker },
+    body: JSON.stringify({ token: bodyMarker }),
   });
 
   assert.equal(entries.length, 1);
@@ -83,8 +86,14 @@ test("request logs exclude headers and bodies", async (t) => {
     "requestId",
     "status",
   ]);
-  assert.equal(JSON.stringify(entries).includes("header-secret"), false);
-  assert.equal(JSON.stringify(entries).includes("body-secret"), false);
+  assert.equal(entries[0]?.method, "POST");
+  assert.equal(entries[0]?.path, "/api/v1/unknown");
+  assert.equal(entries[0]?.status, 404);
+  assert.equal(entries[0]?.errorCode, "NOT_FOUND");
+  assert.match(entries[0]?.requestId ?? "", /^[0-9a-f-]{36}$/i);
+  const serialized = JSON.stringify(entries);
+  assert.equal(serialized.includes(bearerMarker), false);
+  assert.equal(serialized.includes(bodyMarker), false);
 });
 
 test("request bodies larger than 1 MiB receive a typed rejection", async (t) => {
