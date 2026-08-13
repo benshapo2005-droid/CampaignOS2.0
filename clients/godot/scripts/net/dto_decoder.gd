@@ -16,6 +16,11 @@ const FORBIDDEN_KEYS_ANYWHERE: PackedStringArray = [
 	"privateClocks", "futurePlans", "validationFailures", "migrations", "capabilities",
 	"hiddenStateBoundary", "scenarioValidationFailures", "trustedServerFields",
 ]
+const ALLOWED_PACK_FIELDS: PackedStringArray = ["id", "name", "version", "family", "description", "modules", "actions"]
+const ALLOWED_PACK_ACTION_FIELDS: PackedStringArray = [
+	"id", "label", "category", "kind", "commitActionId", "consequential", "requiredFields",
+	"clientWritableFields", "explicitConfirmation", "timeCostMinutes", "liveSceneRequirement",
+]
 
 static func decode_envelope(value: Variant) -> Dictionary:
 	if not value is Dictionary:
@@ -60,7 +65,52 @@ static func decode_campaign_list(value: Variant) -> Dictionary:
 			return _failure("MALFORMED_RESPONSE", "Campaign summary is invalid")
 	if not data.get("packs", []) is Array or not data.get("actor", {}) is Dictionary:
 		return _failure("MALFORMED_RESPONSE", "Campaign bootstrap fields are invalid")
+	var safe_packs: Array = []
+	for candidate: Variant in data.get("packs", []):
+		var pack_result := _decode_pack(candidate)
+		if pack_result.get("ok") != true:
+			return pack_result
+		safe_packs.append(pack_result.pack)
+	data["packs"] = safe_packs
 	return decoded
+
+static func _decode_pack(value: Variant) -> Dictionary:
+	if not value is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Native pack catalog item must be an object")
+	var pack := value as Dictionary
+	var unsafe_path := _find_forbidden_key(pack, "pack")
+	if not unsafe_path.is_empty():
+		return _failure("UNSAFE_DTO", "Native pack included forbidden field: %s" % unsafe_path)
+	for field: Variant in pack.keys():
+		if not ALLOWED_PACK_FIELDS.has(str(field)):
+			return _failure("UNSAFE_DTO", "Native pack included unknown field: %s" % field)
+	if not _nonempty_string(pack.get("id")) or not _nonempty_string(pack.get("name")) or not _nonempty_string(pack.get("version")) or not _nonempty_string(pack.get("family")):
+		return _failure("MALFORMED_RESPONSE", "Native pack identity is invalid")
+	if not pack.get("modules") is Array or not pack.get("actions") is Array:
+		return _failure("MALFORMED_RESPONSE", "Native pack modules and actions are required")
+	var modules := _copy_array(pack.modules, ["id", "label", "renderer"])
+	if modules.size() != (pack.modules as Array).size() or modules.any(func(module: Variant) -> bool: return not _nonempty_string((module as Dictionary).get("id")) or not _nonempty_string((module as Dictionary).get("label")) or not _nonempty_string((module as Dictionary).get("renderer"))):
+		return _failure("MALFORMED_RESPONSE", "Native pack module is invalid")
+	var actions: Array = []
+	for candidate: Variant in pack.actions:
+		if not candidate is Dictionary:
+			return _failure("MALFORMED_RESPONSE", "Native pack action must be an object")
+		for field: Variant in (candidate as Dictionary).keys():
+			if not ALLOWED_PACK_ACTION_FIELDS.has(str(field)):
+				return _failure("UNSAFE_DTO", "Native pack action included unknown field: %s" % field)
+		var action := _copy_fields(candidate, ALLOWED_PACK_ACTION_FIELDS)
+		if not _nonempty_string(action.get("id")) or not _nonempty_string(action.get("label")) or not _nonempty_string(action.get("kind")) or not action.get("requiredFields") is Array or not action.get("clientWritableFields") is Array:
+			return _failure("MALFORMED_RESPONSE", "Native pack action is invalid")
+		actions.append(action)
+	return {"ok": true, "pack": {
+		"id": pack.id,
+		"name": pack.name,
+		"version": pack.version,
+		"family": pack.family,
+		"description": pack.get("description", ""),
+		"modules": modules,
+		"actions": actions,
+	}}
 
 static func decode_campaign(value: Variant) -> Dictionary:
 	var decoded: Dictionary = decode_envelope(value)

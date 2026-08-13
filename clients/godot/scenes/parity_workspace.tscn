@@ -1,0 +1,231 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource path="res://scripts/ui/parity_workspace.gd" type="Script" id="1"]
+
+[node name="ParityWorkspace" type="Control"]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 56.0
+offset_top = 52.0
+offset_right = -56.0
+offset_bottom = -70.0
+
+[node name="Layout" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+
+[node name="WorkspaceTitle" type="Label" parent="Margin/Layout/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 28
+text = "Native Operations"
+
+[node name="BackButton" type="Button" parent="Margin/Layout/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Back to campaign"
+
+[node name="Tabs" type="TabContainer" parent="Margin/Layout"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Scenes" type="ScrollContainer" parent="Margin/Layout/Tabs"]
+layout_mode = 2
+metadata/_tab_name = "Scenes"
+
+[node name="Content" type="VBoxContainer" parent="Margin/Layout/Tabs/Scenes"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="SceneSummary" type="Label" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "No live scene."
+
+[node name="Transcript" type="TextEdit" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 150)
+layout_mode = 2
+editable = false
+wrap_mode = 1
+text = "No live scene."
+
+[node name="ParticipantLabel" type="Label" parent="Margin/Layout/Tabs/Scenes/Content"]
+layout_mode = 2
+text = "Participant"
+[node name="ParticipantEdit" type="LineEdit" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Supervisor"
+[node name="PurposeLabel" type="Label" parent="Margin/Layout/Tabs/Scenes/Content"]
+layout_mode = 2
+text = "Purpose"
+[node name="PurposeEdit" type="LineEdit" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Review the case strategy"
+[node name="LocationLabel" type="Label" parent="Margin/Layout/Tabs/Scenes/Content"]
+layout_mode = 2
+text = "Location (optional)"
+[node name="SceneLocationEdit" type="LineEdit" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+[node name="PrepareStartButton" type="Button" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Prepare scene start"
+
+[node name="TurnLabel" type="Label" parent="Margin/Layout/Tabs/Scenes/Content"]
+layout_mode = 2
+text = "Your next scene turn"
+[node name="TurnEdit" type="TextEdit" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 96)
+layout_mode = 2
+wrap_mode = 1
+[node name="PrepareTurnButton" type="Button" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Prepare scene turn"
+
+[node name="CloseLabel" type="Label" parent="Margin/Layout/Tabs/Scenes/Content"]
+layout_mode = 2
+text = "Closing summary (optional)"
+[node name="CloseSummaryEdit" type="TextEdit" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 80)
+layout_mode = 2
+wrap_mode = 1
+[node name="CreateFollowUp" type="CheckBox" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "Create a follow-up task"
+[node name="FollowUpTitleEdit" type="LineEdit" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Follow-up title (optional)"
+[node name="PrepareCloseButton" type="Button" parent="Margin/Layout/Tabs/Scenes/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Prepare scene close"
+
+[node name="Clock" type="VBoxContainer" parent="Margin/Layout/Tabs"]
+layout_mode = 2
+metadata/_tab_name = "Clock"
+[node name="ClockLabel" type="Label" parent="Margin/Layout/Tabs/Clock"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Simulation time"
+[node name="AdvanceHelp" type="Label" parent="Margin/Layout/Tabs/Clock"]
+layout_mode = 2
+text = "Advancing authoritative time also processes all due external consequences."
+autowrap_mode = 2
+[node name="AdvanceMinutes" type="OptionButton" parent="Margin/Layout/Tabs/Clock"]
+unique_name_in_owner = true
+layout_mode = 2
+[node name="PrepareAdvanceButton" type="Button" parent="Margin/Layout/Tabs/Clock"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Review time advance"
+
+[node name="Dependencies" type="VBoxContainer" parent="Margin/Layout/Tabs"]
+layout_mode = 2
+metadata/_tab_name = "Dependencies"
+[node name="DependencyList" type="ItemList" parent="Margin/Layout/Tabs/Dependencies"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 145)
+layout_mode = 2
+[node name="DependencyType" type="OptionButton" parent="Margin/Layout/Tabs/Dependencies"]
+unique_name_in_owner = true
+layout_mode = 2
+[node name="DependencyTitleEdit" type="LineEdit" parent="Margin/Layout/Tabs/Dependencies"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "What is needed?"
+[node name="RequestedFromEdit" type="LineEdit" parent="Margin/Layout/Tabs/Dependencies"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Requested from"
+[node name="DependencyDueEdit" type="LineEdit" parent="Margin/Layout/Tabs/Dependencies"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Due ISO timestamp (optional)"
+[node name="PrepareDependencyButton" type="Button" parent="Margin/Layout/Tabs/Dependencies"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Prepare external request"
+[node name="PrepareCancelDependencyButton" type="Button" parent="Margin/Layout/Tabs/Dependencies"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Prepare cancellation of selected request"
+
+[node name="Documents" type="VBoxContainer" parent="Margin/Layout/Tabs"]
+layout_mode = 2
+metadata/_tab_name = "Documents"
+[node name="DocumentList" type="ItemList" parent="Margin/Layout/Tabs/Documents"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 120)
+layout_mode = 2
+[node name="DocumentBody" type="TextEdit" parent="Margin/Layout/Tabs/Documents"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 150)
+layout_mode = 2
+editable = false
+wrap_mode = 1
+[node name="DocumentTitleEdit" type="LineEdit" parent="Margin/Layout/Tabs/Documents"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Document title"
+[node name="DocumentDraftEdit" type="TextEdit" parent="Margin/Layout/Tabs/Documents"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 110)
+layout_mode = 2
+wrap_mode = 1
+placeholder_text = "Role-safe draft body"
+[node name="ReviewerEdit" type="LineEdit" parent="Margin/Layout/Tabs/Documents"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Reviewer (defaults to Supervisor)"
+[node name="PrepareDocumentButton" type="Button" parent="Margin/Layout/Tabs/Documents"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Prepare document submission"
+
+[node name="ReviewSeparator" type="HSeparator" parent="Margin/Layout"]
+layout_mode = 2
+[node name="ReviewStatus" type="Label" parent="Margin/Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 2
+text = "Choose an operation, prepare it against the latest state, then confirm."
+[node name="ReviewButtons" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+[node name="ConfirmButton" type="Button" parent="Margin/Layout/ReviewButtons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 48)
+layout_mode = 2
+disabled = true
+text = "Confirm operation"
+[node name="CancelPendingButton" type="Button" parent="Margin/Layout/ReviewButtons"]
+unique_name_in_owner = true
+layout_mode = 2
+disabled = true
+text = "Cancel pending operation"

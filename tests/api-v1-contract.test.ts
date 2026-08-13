@@ -4,7 +4,7 @@ import test from "node:test";
 import { createV1SimulationRouteHandlers } from "../app/api/v1/simulation/route.ts";
 import type { AuthenticatedActor } from "../src/adapters/authentication.ts";
 import { createCampaign, projectForPlayer } from "../src/kernel/index.ts";
-import { getScenarioPack } from "../src/scenario/registry.ts";
+import { getScenarioPack, scenarioPacks } from "../src/scenario/registry.ts";
 
 const actor: AuthenticatedActor = {
   id: "owner@example.com",
@@ -24,7 +24,7 @@ function serviceFixture() {
     startAt: "2030-01-01T09:00:00.000Z",
   });
   return {
-    async listCampaigns() { return { campaigns: [], packs: [], actor, capabilities: {} }; },
+    async listCampaigns() { return { campaigns: [], packs: scenarioPacks, actor, capabilities: {} }; },
     async openCampaign() { return projectForPlayer(campaign); },
     async createCampaign() { return projectForPlayer(campaign); },
     async importCampaign() { return projectForPlayer(campaign); },
@@ -62,6 +62,34 @@ test("v1 GET returns a versioned success envelope with a request id", async () =
   assert.equal(body.requestId, "req-1");
   assert.ok((body.data as Record<string, unknown>).campaign);
   assert.equal("error" in body, false);
+});
+
+test("v1 bootstrap exposes all packs through a client-safe action catalog", async () => {
+  const handlers = createV1SimulationRouteHandlers(serviceFixture(), async () => actor, () => "req-packs");
+  const response = await handlers.GET(new Request("https://simulation.test/api/v1/simulation"));
+  const body = await response.json() as { data: { packs: Array<Record<string, unknown>> } };
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data.packs.map((pack) => pack.id), [
+    "navy-jag-career",
+    "congressional-office",
+    "diplomatic-crisis",
+    "custom-sandbox",
+  ]);
+  const navy = body.data.packs[0]!;
+  const actions = navy.actions as Array<Record<string, unknown>>;
+  assert.ok(actions.some((action) => action.id === "start_call" && action.kind === "scene"));
+  assert.ok(actions.some((action) => action.id === "core.request_dependency" && action.kind === "dependency"));
+  assert.ok(actions.some((action) => action.id === "core.advance_time" && action.kind === "clock"));
+  for (const forbidden of ["seed", "roles", "recordTypes", "authorityRules", "worldRules", "ai", "theme", "migrations"]) {
+    assert.equal(forbidden in navy, false, `native pack catalog leaks ${forbidden}`);
+  }
+  const diplomatic = body.data.packs[2]!;
+  const documentDraft = (diplomatic.actions as Array<Record<string, unknown>>)
+    .find((action) => action.id === "draft_cable")!;
+  assert.deepEqual(documentDraft.requiredFields, ["title", "body"]);
+  assert.deepEqual(documentDraft.clientWritableFields, ["title", "body", "kind", "reviewer"]);
+  assert.equal(documentDraft.explicitConfirmation, true);
 });
 
 test("v1 errors fail closed in a stable error envelope", async () => {

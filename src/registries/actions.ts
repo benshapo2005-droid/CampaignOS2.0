@@ -46,8 +46,12 @@ const CORE_ACTIONS: ScenarioAction[] = [
   { id: "core.cancel_dependency", label: "Cancel external request", category: "commit", handler: "cancelDependency", explicitConfirmation: true },
 ];
 
+export function listActionDeclarations(pack: ScenarioPack): ScenarioAction[] {
+  return structuredClone([...pack.actions, ...CORE_ACTIONS]);
+}
+
 export function getActionDeclaration(pack: ScenarioPack, actionId: string): ScenarioAction {
-  const action = [...pack.actions, ...CORE_ACTIONS].find((candidate) => candidate.id === actionId);
+  const action = listActionDeclarations(pack).find((candidate) => candidate.id === actionId);
   if (!action) throw new Error(`Action ${actionId} is not available in the active Scenario Pack`);
   return structuredClone(action);
 }
@@ -58,7 +62,7 @@ export function resolveActionDefinition(pack: ScenarioPack, actionId: string): R
   const handlerId = action.handler as ActionHandlerId;
   const defaults = actionMetadataRegistry.resolve(handlerId);
   const commitActionId = defaults.consequential ? action.id : (action.commitActionId ?? null);
-  if (commitActionId && ![...pack.actions, ...CORE_ACTIONS].some((candidate) => candidate.id === commitActionId)) {
+  if (commitActionId && !listActionDeclarations(pack).some((candidate) => candidate.id === commitActionId)) {
     throw new Error(`Action ${action.id} refers to missing commit action ${commitActionId}`);
   }
   return {

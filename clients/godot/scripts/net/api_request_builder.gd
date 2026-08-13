@@ -16,3 +16,12 @@ static func commit(campaign_id: String, expected_version: int, action_id: String
 			"payload": payload.duplicate(true),
 		},
 	}
+
+static func advance(campaign_id: String, expected_version: int, minutes: int, idempotency_key: String) -> Dictionary:
+	return {
+		"operation": "advance",
+		"campaignId": campaign_id,
+		"expectedVersion": expected_version,
+		"minutes": minutes,
+		"idempotencyKey": idempotency_key,
+	}

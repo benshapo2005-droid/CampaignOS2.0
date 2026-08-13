@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource path="res://scripts/ui/main.gd" type="Script" id="1"]
 [ext_resource path="res://scripts/auth/oauth_coordinator.gd" type="Script" id="2"]
@@ -9,6 +9,7 @@
 [ext_resource path="res://scenes/action_review.tscn" type="PackedScene" id="7"]
 [ext_resource path="res://scenes/components/connection_status.tscn" type="PackedScene" id="8"]
 [ext_resource path="res://scenes/components/error_panel.tscn" type="PackedScene" id="9"]
+[ext_resource path="res://scenes/parity_workspace.tscn" type="PackedScene" id="10"]
 
 [node name="Main" type="Control"]
 layout_mode = 3
@@ -46,6 +47,9 @@ unique_name_in_owner = true
 unique_name_in_owner = true
 
 [node name="ActionReview" parent="Views" instance=ExtResource("7")]
+unique_name_in_owner = true
+
+[node name="ParityWorkspace" parent="Views" instance=ExtResource("10")]
 unique_name_in_owner = true
 
 [node name="ConnectionStatus" parent="." instance=ExtResource("8")]

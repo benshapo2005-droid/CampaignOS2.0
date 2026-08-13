@@ -23,9 +23,11 @@ const required = [
   "clients/godot/scenes/campaign_hub.tscn",
   "clients/godot/scenes/campaign_shell.tscn",
   "clients/godot/scenes/action_review.tscn",
+  "clients/godot/scenes/parity_workspace.tscn",
   "clients/godot/scripts/net/dto_decoder.gd",
   "clients/godot/scripts/net/api_client.gd",
   "clients/godot/scripts/auth/oauth_coordinator.gd",
+  "clients/godot/scripts/ui/parity_workspace.gd",
 ];
 await Promise.all(required.map(read));
 

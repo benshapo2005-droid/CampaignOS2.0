@@ -17,6 +17,7 @@ import {
 } from "../../../../src/application/simulation-service.ts";
 import { isRecord, issue, StructuredValidationError } from "../../../../src/schemas/validation.ts";
 import { NativeCapabilityUnavailableError } from "../../../../src/application/errors.ts";
+import { projectPackForNativeClient } from "../../../../src/projections/native-pack.ts";
 
 export const dynamic = "force-dynamic";
 export { API_VERSION };
@@ -37,7 +38,7 @@ export function createV1SimulationRouteHandlers(
         const campaignId = new URL(request.url).searchParams.get("campaignId");
         const data = campaignId
           ? { campaign: await service.openCampaign(actor, campaignId) }
-          : await service.listCampaigns(actor);
+          : nativeBootstrap(await service.listCampaigns(actor));
         return v1SuccessResponse(requestId, data);
       } catch (error) {
         return v1ErrorResponse(requestId, error);
@@ -84,6 +85,13 @@ export function createV1SimulationRouteHandlers(
         return v1ErrorResponse(requestId, error);
       }
     },
+  };
+}
+
+function nativeBootstrap(bootstrap: Awaited<ReturnType<SimulationApplicationService["listCampaigns"]>>) {
+  return {
+    ...bootstrap,
+    packs: bootstrap.packs.map(projectPackForNativeClient),
   };
 }
 

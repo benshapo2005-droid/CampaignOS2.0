@@ -2,6 +2,7 @@ class_name CampaignShellView
 extends Control
 
 signal action_review_requested()
+signal operations_requested()
 signal back_requested()
 
 @onready var title_label: Label = %CampaignTitle
@@ -9,6 +10,7 @@ signal back_requested()
 
 func _ready() -> void:
 	%ComposeButton.pressed.connect(func() -> void: action_review_requested.emit())
+	%OperationsButton.pressed.connect(func() -> void: operations_requested.emit())
 	%BackButton.pressed.connect(func() -> void: back_requested.emit())
 
 func install_campaign(campaign: Dictionary) -> void:

@@ -424,3 +424,58 @@ test("scene turns ignore browser-supplied NPC dialogue and use validated orchest
   assert.equal(transcript[0]?.speaker, "player");
   assert.equal(transcript[1]?.speaker, "npc");
 });
+
+test("Navy JAG native acceptance loop prepares, confirms, commits, and reloads authoritative scene state", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+  const application = service(store, async (request) => ({
+    role: request.role,
+    authority: "proposal_only",
+    provider: "acceptance-fixture",
+    modelRole: "scene-actor",
+    output: { npcText: "Bring me the draft and the governing instruction by 1400." },
+    contextSummary: { fieldsShared: Object.keys(request.context), hiddenStateIncluded: false },
+  }));
+
+  const bootstrap = await application.listCampaigns(actor);
+  assert.equal(bootstrap.campaigns[0]?.scenarioPackId, "navy-jag-career");
+  const opened = await application.openCampaign(actor, "cmp-application");
+  assert.equal("scheduledEvents" in opened, false);
+
+  const start = await application.prepareAction(actor, opened.campaignId, "start_call");
+  const started = await application.commit(actor, {
+    campaignId: opened.campaignId,
+    actionId: start.action.commitActionId ?? start.action.actionId,
+    expectedVersion: start.stateVersion,
+    idempotencyKey: "navy-acceptance-start",
+    confirmed: true,
+    payload: { participant: "Supervisor", purpose: "Review advice" },
+  });
+  assert.equal(started.campaign.activeScene?.purpose, "Review advice");
+
+  const turn = await application.prepareAction(actor, opened.campaignId, "core.scene_turn");
+  assert.deepEqual(turn.action.requiredFields, ["playerText"]);
+  const spoke = await application.commit(actor, {
+    campaignId: opened.campaignId,
+    actionId: turn.action.actionId,
+    expectedVersion: turn.stateVersion,
+    idempotencyKey: "navy-acceptance-turn",
+    confirmed: false,
+    payload: { playerText: "What do you need next?" },
+  });
+  assert.deepEqual(spoke.campaign.activeScene?.transcript.map(({ speaker }) => speaker), ["player", "npc"]);
+
+  const close = await application.prepareAction(actor, opened.campaignId, "core.close_scene");
+  await application.commit(actor, {
+    campaignId: opened.campaignId,
+    actionId: close.action.actionId,
+    expectedVersion: close.stateVersion,
+    idempotencyKey: "navy-acceptance-close",
+    confirmed: true,
+    payload: { summary: "Supervisor requested the draft and authority.", createFollowUp: true },
+  });
+  const reloaded = await application.openCampaign(actor, opened.campaignId);
+  assert.equal(reloaded.activeScene, null);
+  assert.equal(reloaded.records.interactions.length, 1);
+  assert.equal(reloaded.records.tasks.some((task) => task.title.includes("Review advice")), true);
+  assert.equal(reloaded.stateVersion, 3);
+});

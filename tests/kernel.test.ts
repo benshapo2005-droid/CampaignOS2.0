@@ -164,6 +164,66 @@ test("catch-up processes a scheduled dependency exactly once", () => {
   assert.equal(new Set(repeated.campaign.eventLog.map((event) => event.id)).size, repeated.campaign.eventLog.length);
 });
 
+test("action-driven clock advancement processes due dependencies with catch-up semantics", () => {
+  const initial = createCampaign({
+    campaignId: "cmp-action-catchup",
+    pack: getScenarioPack("navy-jag-career"),
+    roleId: "junior-jag",
+    identity,
+    startAt: "2030-01-01T09:00:00.000Z",
+  });
+  initial.dependencies.push({
+    id: "dependency-due-during-action",
+    type: "information_request",
+    title: "Due record request",
+    requestedFrom: "Records Office",
+    createdAt: "2030-01-01T08:00:00.000Z",
+    dueAt: "2030-01-01T09:05:00.000Z",
+    status: "pending",
+    resolvedAt: null,
+    sourceEventId: "evt-original-request",
+  });
+  initial.scheduledEvents.push({
+    id: "scheduled-due-during-action",
+    dueAt: "2030-01-01T09:05:00.000Z",
+    ruleId: "generic.dependency_due",
+    causeEventId: "evt-original-request",
+    status: "pending",
+    payload: { dependencyId: "dependency-due-during-action", title: "Due record request" },
+    fingerprint: "generic.dependency_due:dependency-due-during-action",
+  });
+
+  const committed = commitAction(initial, getScenarioPack(initial.scenarioPackId), {
+    actionId: "send_message",
+    expectedVersion: 0,
+    idempotencyKey: "action-crosses-due-time",
+    confirmed: true,
+    payload: { subject: "Status", body: "Ten minutes of authoritative work." },
+  });
+
+  assert.equal(committed.campaign.clock.ts, "2030-01-01T09:10:00.000Z");
+  assert.equal(committed.campaign.scheduledEvents[0]?.status, "processed");
+  assert.equal(committed.campaign.dependencies[0]?.status, "resolved");
+  assert.equal(committed.campaign.dependencies[0]?.resolvedAt, "2030-01-01T09:10:00.000Z");
+  assert.equal(
+    committed.campaign.eventLog.filter((event) => event.type === "dependency.resolved").length,
+    1,
+  );
+
+  const replay = commitAction(committed.campaign, getScenarioPack(initial.scenarioPackId), {
+    actionId: "send_message",
+    expectedVersion: 0,
+    idempotencyKey: "action-crosses-due-time",
+    confirmed: true,
+    payload: { subject: "Status", body: "Ten minutes of authoritative work." },
+  });
+  assert.equal(replay.replayed, true);
+  assert.equal(
+    replay.campaign.eventLog.filter((event) => event.type === "dependency.resolved").length,
+    1,
+  );
+});
+
 test("campaign export and import round trip preserves versioned authoritative state", () => {
   const original = createCampaign({
     campaignId: "cmp-export",

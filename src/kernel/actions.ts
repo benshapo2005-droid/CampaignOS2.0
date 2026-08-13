@@ -10,6 +10,7 @@ import type {
   ScheduledEvent,
 } from "./types.ts";
 import { addMinutes, cloneCampaign, fingerprint, makeId } from "./util.ts";
+import { processDueScheduledEvents } from "./catch-up.ts";
 
 export class IdempotencyConflictError extends Error {
   code = "IDEMPOTENCY_CONFLICT";
@@ -82,6 +83,7 @@ export function commitAction(
     stateVersionBefore: versionBefore,
     stateVersionAfter: versionAfter,
   });
+  createdIds.push(...processDueScheduledEvents(campaign, versionBefore, versionAfter));
 
   const receipt: ActionReceipt = {
     idempotencyKey: request.idempotencyKey,
