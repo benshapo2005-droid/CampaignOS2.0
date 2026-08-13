@@ -13,7 +13,7 @@ jobs:
   baseline:
     name: Locked baseline and source manifest
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -35,6 +35,30 @@ jobs:
 
       - name: Run full test, typecheck, build, and artifact suite
         run: npm test
+
+      - name: Verify pinned Godot project and Windows export configuration
+        run: node scripts/verify-godot-project.mjs
+
+      - name: Install pinned Godot editor
+        run: |
+          curl --fail --location --silent --show-error \
+            https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip \
+            --output /tmp/godot-4.7.1.zip
+          echo "c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba  /tmp/godot-4.7.1.zip" | sha256sum --check --strict
+          unzip -q /tmp/godot-4.7.1.zip -d /tmp/godot-4.7.1
+          chmod +x /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64
+
+      - name: Import and parse Godot project
+        run: /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --editor --quit-after 1 --path clients/godot
+
+      - name: Run Godot native tests
+        run: /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --script res://tests/run_tests.gd
+
+      - name: Verify deterministic Windows resource pack
+        run: |
+          /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --export-pack "Windows Desktop" /tmp/simulation-os-a.pck
+          /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --export-pack "Windows Desktop" /tmp/simulation-os-b.pck
+          cmp /tmp/simulation-os-a.pck /tmp/simulation-os-b.pck
 
       - name: Verify immutable Sites baseline tag
         run: >-

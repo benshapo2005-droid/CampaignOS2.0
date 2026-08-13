@@ -1,0 +1,42 @@
+{
+  "apiVersion": "1",
+  "requestId": "fixture-open-1",
+  "data": {
+    "campaign": {
+      "engineSchemaVersion": 1,
+      "campaignId": "cmp-navy-jag",
+      "title": "Navy JAG Career",
+      "scenarioPackId": "navy-jag-career",
+      "scenarioPackVersion": "0.1.0",
+      "stateVersion": 3,
+      "clock": {
+        "ts": "2030-01-01T12:00:00.000Z",
+        "timezone": "UTC",
+        "location": "Washington Navy Yard",
+        "mode": "WORKDAY",
+        "lastEvaluationAt": "2030-01-01T12:00:00.000Z"
+      },
+      "player": {
+        "displayName": "Alex Morgan",
+        "pronouns": "they/them",
+        "roleId": "junior-jag",
+        "roleTitle": "Junior JAG",
+        "organization": "U.S. Navy"
+      },
+      "navigation": [],
+      "records": {
+        "messages": [], "tasks": [], "calendar": [], "people": [],
+        "matters": [], "documents": [], "interactions": []
+      },
+      "knowledge": [],
+      "relationships": {},
+      "activeScene": null,
+      "settings": {
+        "realism": "strict", "directorMode": "quiet",
+        "worldAutonomy": "reactive", "timeGranularity": "workday"
+      },
+      "timeline": [],
+      "dependencySummaries": []
+    }
+  }
+}
