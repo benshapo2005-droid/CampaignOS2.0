@@ -12,9 +12,30 @@ type Campaign = {
     [key: string]: unknown;
   };
   records: {
-    messages: Array<{ direction: string; from: string; subject: string; [key: string]: unknown }>;
+    messages: Array<{
+      direction: string;
+      from: string;
+      to: string;
+      subject: string;
+      body: string;
+      immutable: boolean;
+      status: string;
+      [key: string]: unknown;
+    }>;
+    tasks: Array<{
+      id: string;
+      title: string;
+      source: string;
+      status: string;
+      [key: string]: unknown;
+    }>;
     documents: Array<Record<string, unknown>>;
-    interactions: unknown[];
+    interactions: Array<{
+      id: string;
+      summary: string;
+      followUpIds: string[];
+      [key: string]: unknown;
+    }>;
     [key: string]: unknown;
   };
   dependencySummaries: Array<{
@@ -48,6 +69,20 @@ type ApiEnvelope = {
   error?: { code: string; message: string; latestVersion?: number };
 };
 
+const FORBIDDEN_CAMPAIGN_KEYS = new Set([
+  "eventlog",
+  "scheduledevents",
+  "dependencies",
+  "actionreceipts",
+  "migrations",
+  "hiddengmstate",
+  "npcmotives",
+  "privateclocks",
+  "futureplans",
+  "prompts",
+  "systemprompt",
+]);
+
 async function get(origin: string, path: string) {
   const response = await fetch(origin + path, { headers: { authorization: "Bearer local-demo" } });
   return { response, body: await response.json() as ApiEnvelope };
@@ -67,7 +102,24 @@ async function post(origin: string, input: Record<string, unknown>) {
 
 function campaignFrom(body: ApiEnvelope) {
   assert.ok(body.data?.campaign);
+  assertNoForbiddenKeys(body.data.campaign);
   return body.data.campaign;
+}
+
+function assertNoForbiddenKeys(value: unknown, path = "campaign") {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertNoForbiddenKeys(item, `${path}[${index}]`));
+    return;
+  }
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, nested] of Object.entries(value)) {
+    assert.equal(
+      FORBIDDEN_CAMPAIGN_KEYS.has(key.toLowerCase()),
+      false,
+      `${path}.${key} exposes an authoritative or hidden field`,
+    );
+    assertNoForbiddenKeys(nested, `${path}.${key}`);
+  }
 }
 
 test("the loopback HTTP API preserves the authoritative Navy JAG journey across retries, catch-up, and reset", async (t) => {
@@ -116,7 +168,29 @@ test("the loopback HTTP API preserves the authoritative Navy JAG journey across 
     },
   });
   assert.equal(message.response.status, 200);
-  expectedVersion = campaignFrom(message.body).stateVersion;
+  const messageCampaign = campaignFrom(message.body);
+  expectedVersion = messageCampaign.stateVersion;
+  const outboundMessage = messageCampaign.records.messages.find(({ direction, subject }) =>
+    direction === "sent" && subject === "Status"
+  );
+  assert.ok(outboundMessage);
+  assert.deepEqual({
+    direction: outboundMessage.direction,
+    from: outboundMessage.from,
+    to: outboundMessage.to,
+    subject: outboundMessage.subject,
+    body: outboundMessage.body,
+    immutable: outboundMessage.immutable,
+    status: outboundMessage.status,
+  }, {
+    direction: "sent",
+    from: "Alex Morgan",
+    to: "Primary counterpart",
+    subject: "Status",
+    body: "Requesting review guidance.",
+    immutable: true,
+    status: "sent",
+  });
 
   const started = await post(origin, {
     operation: "commit",
@@ -154,7 +228,12 @@ test("the loopback HTTP API preserves the authoritative Navy JAG journey across 
   const replay = await post(origin, sceneTurnRequest);
   assert.equal(replay.response.status, 200);
   assert.equal(replay.body.data?.replayed, true);
-  assert.deepEqual(replay.body.data?.receipt, sceneTurn.body.data?.receipt);
+  const originalSceneTurnReceipt = sceneTurn.body.data?.receipt;
+  assert.ok(originalSceneTurnReceipt);
+  assert.equal(originalSceneTurnReceipt.idempotencyKey, "demo-scene-turn-1");
+  const replayedSceneTurnReceipt = replay.body.data?.receipt;
+  assert.ok(replayedSceneTurnReceipt);
+  assert.deepEqual(replayedSceneTurnReceipt, originalSceneTurnReceipt);
   assert.equal(campaignFrom(replay.body).activeScene?.transcript.length, 2);
 
   const idempotencyConflict = await post(origin, {
@@ -194,7 +273,20 @@ test("the loopback HTTP API preserves the authoritative Navy JAG journey across 
     },
   });
   assert.equal(closed.response.status, 200);
-  expectedVersion = campaignFrom(closed.body).stateVersion;
+  const closedCampaign = campaignFrom(closed.body);
+  expectedVersion = closedCampaign.stateVersion;
+  assert.equal(closedCampaign.activeScene, null);
+  const closedInteraction = closedCampaign.records.interactions.find(({ summary }) =>
+    summary === "Supervisor requested the draft and authority."
+  );
+  assert.ok(closedInteraction);
+  const requestedFollowUp = closedCampaign.records.tasks.find(({ title }) =>
+    title === "Follow up after Review advice"
+  );
+  assert.ok(requestedFollowUp);
+  assert.equal(requestedFollowUp.status, "open");
+  assert.equal(requestedFollowUp.source, closedInteraction.id);
+  assert.deepEqual(closedInteraction.followUpIds, [requestedFollowUp.id]);
 
   const requested = await post(origin, {
     operation: "commit",
@@ -273,6 +365,10 @@ test("the loopback HTTP API preserves the authoritative Navy JAG journey across 
   assert.equal(advanced.response.status, 200);
   const finalCampaign = campaignFrom(advanced.body);
   expectedVersion = finalCampaign.stateVersion;
+  assert.equal(
+    Date.parse(finalCampaign.clock.ts) - Date.parse(catchUpRequestedCampaign.clock.ts),
+    60 * 60 * 1_000,
+  );
   assert.equal(finalCampaign.dependencySummaries
     .find(({ title }) => title === "External status response")?.status, "resolved");
   assert.equal(finalCampaign.records.messages.filter(isExternalResponse).length, 1);
