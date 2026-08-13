@@ -7,9 +7,9 @@
 - Exact tracked subset: 148 paths.
 - Source tree manifest: `docs/transfer/source-tree-manifest.txt`.
 - Source manifest SHA-256: `63c2803e403783668ca038bb05eaa71281d6d4414d43438c057783cc9925e033`.
-- Embedded handoff archive: `source-snapshot/Simulation_OS_Sites_v3_d4770f0.tar.gz`.
+- External verified handoff artifact (not committed to this repository): `source-snapshot/Simulation_OS_Sites_v3_d4770f0.tar.gz` inside `Simulation_OS_Final_Codex_Handoff_VERIFIED.zip`.
 - Embedded archive SHA-256: `af4bd92ca0218b44e9c3cde9b9b93dbc89971c741d2577ccf864274dac1c5eb7`.
-- Sites endpoint-reported archive hash: `sha256:b2daf7a8ea83df545d60c565824898f122473433059148518010796f8575a26e`.
+- Sites endpoint-reported archive hash: `sha256:b2daf7bfdbfc0961e5d6f3fe80e8716846ddd985a1e8664fd597d686a42bb498`.
 
 The embedded archive hash identifies the verified handoff artifact used for this import. The separately recorded Sites archive hash is endpoint metadata and is not substituted for the embedded artifact hash or the Git path/mode/blob manifest.
 
