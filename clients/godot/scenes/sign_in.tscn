@@ -48,3 +48,10 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 52)
 layout_mode = 2
 text = "Sign in with Cloudflare Access"
+
+[node name="LocalDemoButton" type="Button" parent="Center/Content"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+text = "Start Local Demo"

@@ -1,6 +1,7 @@
 extends Control
 
 const API_PATH_DEFAULT := "http://127.0.0.1:8788"
+const LocalDemoMode = preload("res://scripts/build/local_demo_mode.gd")
 
 @onready var oauth: CloudflareAccessOAuthCoordinator = %OAuthCoordinator
 @onready var api: SimulationApiClient = %ApiClient
@@ -20,7 +21,10 @@ func _ready() -> void:
 	var api_base_url := _environment("SIMULATION_OS_API_BASE_URL", API_PATH_DEFAULT)
 	oauth.configure(api_base_url)
 	api.configure(api_base_url, oauth.session)
+	var local_demo_enabled := LocalDemoMode.runtime_enabled()
+	sign_in.configure(local_demo_enabled)
 	sign_in.sign_in_requested.connect(oauth.begin_sign_in)
+	sign_in.local_demo_requested.connect(_start_local_demo)
 	oauth.sign_in_started.connect(func() -> void: sign_in.show_progress("Complete sign-in in your browser…"))
 	oauth.sign_in_failed.connect(sign_in.show_error)
 	oauth.sign_in_succeeded.connect(_on_signed_in)
@@ -43,6 +47,13 @@ func _ready() -> void:
 func _on_signed_in() -> void:
 	connection.set_connection(true, "Authenticated; loading campaigns")
 	api.list_campaigns()
+
+func _start_local_demo() -> void:
+	if not LocalDemoMode.runtime_enabled():
+		sign_in.show_error("Local demo is not available in this build.")
+		return
+	oauth.session.install_local_demo_token()
+	_on_signed_in()
 
 func _on_connection_changed(connected: bool, detail: String) -> void:
 	connection.set_connection(connected, detail)

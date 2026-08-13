@@ -6,6 +6,8 @@ const OAuthCoordinator = preload("res://scripts/auth/oauth_coordinator.gd")
 const ApiRequestBuilder = preload("res://scripts/net/api_request_builder.gd")
 const SimulationState = preload("res://scripts/state/simulation_state.gd")
 const ParityWorkspaceModel = preload("res://scripts/ui/parity_workspace_model.gd")
+const LocalDemoMode = preload("res://scripts/build/local_demo_mode.gd")
+const SignInScene = preload("res://scenes/sign_in.tscn")
 
 var failures: int = 0
 
@@ -28,8 +30,11 @@ func _initialize() -> void:
 	_test_general_action_draft_requires_renewed_admission_after_stale_state()
 	_test_all_pack_scene_compatibility_and_parity_view_models()
 	_test_document_submission_and_dependency_cancellation_compatibility()
+	_test_local_demo_gate_is_compile_feature_only()
+	_test_local_demo_session_is_memory_only_and_expiring()
+	_test_local_demo_button_tracks_explicit_configuration()
 	if failures == 0:
-		print("Godot native tests passed: 18")
+		print("Godot native tests passed: 21")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -206,6 +211,36 @@ func _test_document_submission_and_dependency_cancellation_compatibility() -> vo
 		],
 	}
 	_expect(ParityWorkspaceModel.pending_dependency_ids(campaign) == ["pending-1"], "only pending dependencies may be offered for cancellation")
+
+func _test_local_demo_gate_is_compile_feature_only() -> void:
+	_expect(LocalDemoMode.enabled_for_features(PackedStringArray(["local_demo"])), "local demo feature enables demo entry")
+	_expect(not LocalDemoMode.enabled_for_features(PackedStringArray(["windows", "release"])), "ordinary Windows features do not enable demo entry")
+
+func _test_local_demo_session_is_memory_only_and_expiring() -> void:
+	var session := OAuthSession.new()
+	session.install_local_demo_token()
+	_expect(session.has_valid_token(), "local demo installs an in-memory session token")
+	_expect("Bearer local-demo" in session.authorization_header(), "local demo uses an unmistakable non-secret token")
+	session.clear()
+	_expect(not session.has_valid_token(), "local demo token clears with the session")
+
+func _test_local_demo_button_tracks_explicit_configuration() -> void:
+	var sign_in := SignInScene.instantiate()
+	root.add_child(sign_in)
+	var local_demo_button := sign_in.get_node_or_null("%LocalDemoButton") as Button
+	_expect(sign_in.has_method("configure"), "sign-in view supports explicit local demo configuration")
+	_expect(local_demo_button != null, "sign-in view includes the local demo button")
+	if not sign_in.has_method("configure") or local_demo_button == null:
+		sign_in.free()
+		return
+	sign_in.local_demo_button = local_demo_button
+	sign_in.configure(false)
+	_expect(not local_demo_button.visible, "local demo button stays hidden when explicitly disabled")
+	_expect(local_demo_button.disabled, "local demo button cannot be activated when explicitly disabled")
+	sign_in.configure(true)
+	_expect(local_demo_button.visible, "local demo button appears when explicitly enabled")
+	_expect(not local_demo_button.disabled, "local demo button can be activated when explicitly enabled")
+	sign_in.free()
 
 func _fixture(filename: String) -> Dictionary:
 	var file := FileAccess.open("res://tests/fixtures/%s" % filename, FileAccess.READ)

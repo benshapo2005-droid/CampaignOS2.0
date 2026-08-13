@@ -8,6 +8,9 @@ func install_token(access_token: String, expires_in_seconds: int) -> void:
 	_access_token = access_token.strip_edges()
 	_expires_at_unix = int(Time.get_unix_time_from_system()) + maxi(expires_in_seconds, 0)
 
+func install_local_demo_token() -> void:
+	install_token("local-demo", 24 * 60 * 60)
+
 func clear() -> void:
 	_access_token = ""
 	_expires_at_unix = 0
