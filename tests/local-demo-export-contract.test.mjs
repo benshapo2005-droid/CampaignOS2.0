@@ -12,6 +12,9 @@ test("only the local demo export preset carries the demo feature", async () => {
   assert.match(standard, /custom_features=""/);
   assert.match(demo, /custom_features="local_demo"/);
   assert.match(demo, /application\/product_name="Simulation OS Local Demo"/);
+  assert.match(demo, /binary_format\/architecture="x86_64"/);
+  assert.match(demo, /binary_format\/embed_pck=false/);
   assert.match(demo, /codesign\/enable=false/);
+  assert.match(demo, /application\/modify_resources=false/);
   assert.match(demo, /ssh_remote_deploy\/enabled=false/);
 });

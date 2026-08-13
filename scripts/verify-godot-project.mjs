@@ -24,6 +24,9 @@ assert.match(standardPreset, /ssh_remote_deploy\/enabled=false/);
 assert.match(standardPreset, /custom_features=""/);
 assert.doesNotMatch(standardPreset, /local_demo/);
 assert.match(demoPreset, /custom_features="local_demo"/);
+assert.match(demoPreset, /binary_format\/architecture="x86_64"/);
+assert.match(demoPreset, /binary_format\/embed_pck=false/);
+assert.match(demoPreset, /application\/modify_resources=false/);
 
 const mainScript = await read("clients/godot/scripts/ui/main.gd");
 assert.match(mainScript, /LocalDemoMode\.runtime_enabled\(\)/);
