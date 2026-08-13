@@ -34,6 +34,8 @@ These paths are intentionally outside the 148-path Sites source subset and must 
 |---|---|
 | `docs/repository-foundation/README-before-sites-import.md` | Byte-identical preservation of the target baseline README. |
 | `docs/superpowers/specs/2026-08-12-repository-deployment-foundation-design.md` | Target-only foundation specification retained from the baseline. |
+| `docs/transfer/source-tree-manifest.txt` | Byte-identical copy of the verified 148-path source manifest used for repeatable Git path/mode/blob checks. |
+| `docs/transfer/sites-v3-source-provenance.md` | Immutable source, artifact, target, and safety-boundary record for this transfer. |
 | `docs/transfer/target-additions-and-collisions.md` | This collision and addition ledger. |
 
 Later transfer commits update this table before the draft PR if they add provenance or non-deploying CI files outside the source subset.

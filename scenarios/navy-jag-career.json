@@ -1,0 +1,94 @@
+{
+  "id": "navy-jag-career",
+  "name": "Navy JAG Career",
+  "version": "0.1.0",
+  "family": "professional-military-legal",
+  "roles": [
+    {
+      "id": "junior-jag",
+      "title": "Junior Judge Advocate",
+      "authorityTags": [
+        "assigned-attorney",
+        "draft-advice"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "home",
+      "label": "Home",
+      "renderer": "home"
+    },
+    {
+      "id": "inbox",
+      "label": "Inbox",
+      "renderer": "inbox"
+    },
+    {
+      "id": "work",
+      "label": "Work",
+      "renderer": "task_queue"
+    },
+    {
+      "id": "matters",
+      "label": "Matters",
+      "renderer": "matter_workspace"
+    },
+    {
+      "id": "people",
+      "label": "People",
+      "renderer": "people"
+    },
+    {
+      "id": "calendar",
+      "label": "Calendar",
+      "renderer": "calendar"
+    },
+    {
+      "id": "files",
+      "label": "Files",
+      "renderer": "files"
+    },
+    {
+      "id": "timeline",
+      "label": "Timeline",
+      "renderer": "timeline"
+    },
+    {
+      "id": "director",
+      "label": "Director",
+      "renderer": "director"
+    }
+  ],
+  "actions": [
+    {
+      "id": "reply_message",
+      "label": "Reply",
+      "category": "prepare",
+      "handler": "prepareReply",
+      "commitActionId": "send_message"
+    },
+    {
+      "id": "send_message",
+      "label": "Send",
+      "category": "commit",
+      "handler": "sendMessage",
+      "requiredFields": ["subject", "body"],
+      "explicitConfirmation": true,
+      "authorityRule": "hasAuthorityTag:assigned-attorney"
+    },
+    {
+      "id": "start_call",
+      "label": "Call",
+      "category": "live_scene",
+      "handler": "startScene",
+      "requiredFields": ["participant", "purpose"],
+      "explicitConfirmation": true
+    }
+  ],
+  "seed": {
+    "clock": {
+      "ts": "2030-09-06T07:21:00-04:00"
+    }
+  }
+}

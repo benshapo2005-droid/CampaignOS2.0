@@ -1,0 +1,67 @@
+{
+  "id": "custom-sandbox",
+  "name": "Custom Sandbox",
+  "version": "0.1.0",
+  "family": "custom",
+  "roles": [
+    {
+      "id": "player",
+      "title": "Player",
+      "authorityTags": []
+    }
+  ],
+  "modules": [
+    {
+      "id": "home",
+      "label": "Home",
+      "renderer": "home"
+    },
+    {
+      "id": "people",
+      "label": "People",
+      "renderer": "people"
+    },
+    {
+      "id": "calendar",
+      "label": "Time",
+      "renderer": "calendar"
+    },
+    {
+      "id": "world",
+      "label": "World",
+      "renderer": "world"
+    },
+    {
+      "id": "timeline",
+      "label": "Timeline",
+      "renderer": "timeline"
+    },
+    {
+      "id": "director",
+      "label": "Director",
+      "renderer": "director"
+    }
+  ],
+  "actions": [
+    {
+      "id": "open_action",
+      "label": "Open Action",
+      "category": "prepare",
+      "handler": "routeOpenAction",
+      "commitActionId": null
+    },
+    {
+      "id": "start_scene",
+      "label": "Interact",
+      "category": "live_scene",
+      "handler": "startScene",
+      "requiredFields": ["participant", "purpose"],
+      "explicitConfirmation": true
+    }
+  ],
+  "seed": {
+    "clock": {
+      "ts": "2030-01-01T09:00:00Z"
+    }
+  }
+}

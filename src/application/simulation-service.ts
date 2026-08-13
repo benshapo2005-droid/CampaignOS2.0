@@ -1,0 +1,236 @@
+import type { AuthenticatedActor } from "../adapters/authentication.ts";
+import type { ClockSchedulerAdapter } from "../adapters/clock-scheduler.ts";
+import type { FileStorageAdapter } from "../adapters/file-storage.ts";
+import type { CampaignSummary, PersistenceAdapter } from "../adapters/persistence.ts";
+import { orchestrateAI } from "../ai/orchestrator.ts";
+import type { AIProposal } from "../ai/types.ts";
+import {
+  StateConflictError,
+  commitAction,
+  createCampaign,
+  exportCampaign,
+  importCampaign,
+  projectForDeveloper,
+  projectForPlayer,
+} from "../kernel/index.ts";
+import type { ActionReceipt } from "../kernel/types.ts";
+import type { DeveloperSnapshot, PlayerCampaignProjection } from "../projections/types.ts";
+import { getScenarioPack, scenarioPacks } from "../scenario/registry.ts";
+import { buildCapabilityReport, hiddenStateBoundary } from "./capabilities.ts";
+import type { AdvanceTimeCommand, AICommand, CommitCommand, CreateCampaignCommand } from "./commands.ts";
+import { CampaignNotFoundError, StorageUnavailableError } from "./errors.ts";
+
+export type SimulationBootstrap = {
+  campaigns: CampaignSummary[];
+  packs: typeof scenarioPacks;
+  actor: AuthenticatedActor;
+  capabilities: ReturnType<typeof buildCapabilityReport>;
+};
+
+export type CommitResponse = {
+  campaign: PlayerCampaignProjection;
+  receipt: Omit<ActionReceipt, "requestFingerprint">;
+  replayed: boolean;
+};
+
+export interface SimulationApplicationService {
+  listCampaigns(actor: AuthenticatedActor): Promise<SimulationBootstrap>;
+  createCampaign(actor: AuthenticatedActor, command: CreateCampaignCommand): Promise<PlayerCampaignProjection>;
+  openCampaign(actor: AuthenticatedActor, campaignId: string): Promise<PlayerCampaignProjection>;
+  commit(actor: AuthenticatedActor, command: CommitCommand): Promise<CommitResponse>;
+  advanceTime(actor: AuthenticatedActor, command: AdvanceTimeCommand): Promise<CommitResponse>;
+  requestAI(actor: AuthenticatedActor, command: AICommand): Promise<AIProposal>;
+  getDeveloperSnapshot(actor: AuthenticatedActor, campaignId: string): Promise<DeveloperSnapshot>;
+  exportCampaign(actor: AuthenticatedActor, campaignId: string): Promise<string>;
+  importCampaign(actor: AuthenticatedActor, serialized: string): Promise<PlayerCampaignProjection>;
+}
+
+type ServiceDependencies = {
+  persistence: PersistenceAdapter;
+  scheduler: ClockSchedulerAdapter;
+  fileStorage?: FileStorageAdapter;
+};
+
+export class DefaultSimulationApplicationService implements SimulationApplicationService {
+  private readonly persistence: PersistenceAdapter;
+  private readonly scheduler: ClockSchedulerAdapter;
+  private readonly fileStorage?: FileStorageAdapter;
+
+  constructor(dependencies: ServiceDependencies) {
+    this.persistence = dependencies.persistence;
+    this.scheduler = dependencies.scheduler;
+    this.fileStorage = dependencies.fileStorage;
+  }
+
+  async listCampaigns(actor: AuthenticatedActor): Promise<SimulationBootstrap> {
+    const health = await this.persistence.checkHealth();
+    if (!health.ok) throw new StorageUnavailableError("Simulation storage is unavailable");
+    const owner = await this.persistence.resolveOwner(actor);
+    return {
+      campaigns: await this.persistence.listCampaigns(owner.id),
+      packs: scenarioPacks,
+      actor,
+      capabilities: buildCapabilityReport(actor, health, await this.fileHealth()),
+    };
+  }
+
+  async createCampaign(actor: AuthenticatedActor, command: CreateCampaignCommand): Promise<PlayerCampaignProjection> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const pack = getScenarioPack(command.packId);
+    const campaign = createCampaign({
+      campaignId: newCampaignId(),
+      pack,
+      roleId: command.roleId,
+      identity: { displayName: command.displayName, pronouns: command.pronouns },
+      startAt: command.startAt,
+      title: command.title,
+      settings: command.settings,
+      initialConditions: { location: command.location, briefing: command.briefing },
+    });
+    await this.persistence.createCampaignBundle(owner.id, campaign, defaultHiddenGMState(campaign.scenarioPackId));
+    return projectForPlayer(campaign);
+  }
+
+  async openCampaign(actor: AuthenticatedActor, campaignId: string): Promise<PlayerCampaignProjection> {
+    const owner = await this.persistence.resolveOwner(actor);
+    let campaign = await this.requireCampaign(owner.id, campaignId);
+    if (this.scheduler.hasDueEvents(campaign)) {
+      const expectedVersion = campaign.stateVersion;
+      const result = this.scheduler.advance(campaign, 0, `catch-up-open-${campaign.stateVersion}-${campaign.clock.lastEvaluationAt}`);
+      campaign = (await this.persistence.saveCampaignBundle(owner.id, result.campaign, expectedVersion))
+        ? result.campaign
+        : await this.requireCampaign(owner.id, campaignId);
+    }
+    return projectForPlayer(campaign);
+  }
+
+  async commit(actor: AuthenticatedActor, command: CommitCommand): Promise<CommitResponse> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const current = await this.requireCampaign(owner.id, command.campaignId);
+    const pack = getScenarioPack(current.scenarioPackId);
+    const request = await this.prepareTrustedCommit(current, command);
+    const result = commitAction(current, pack, request);
+    if (!result.replayed) {
+      const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
+      if (!saved) {
+        const latest = await this.requireCampaign(owner.id, command.campaignId);
+        const replay = commitAction(latest, pack, request);
+        if (!replay.replayed) throw new StateConflictError(latest.stateVersion);
+        return this.commitResponse(replay.campaign, replay.receipt, true);
+      }
+    }
+    return this.commitResponse(result.campaign, result.receipt, result.replayed);
+  }
+
+  async advanceTime(actor: AuthenticatedActor, command: AdvanceTimeCommand): Promise<CommitResponse> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const current = await this.requireCampaign(owner.id, command.campaignId);
+    const result = this.scheduler.advance(current, command.minutes, command.idempotencyKey);
+    if (!result.replayed) {
+      const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
+      if (!saved) throw new StateConflictError((await this.requireCampaign(owner.id, command.campaignId)).stateVersion);
+    }
+    return this.commitResponse(result.campaign, result.receipt, result.replayed);
+  }
+
+  async requestAI(actor: AuthenticatedActor, command: AICommand): Promise<AIProposal> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const campaign = await this.requireCampaign(owner.id, command.campaignId);
+    const pack = getScenarioPack(campaign.scenarioPackId);
+    const hiddenGMState = command.role === "director"
+      ? await this.persistence.loadHiddenGMState(owner.id, command.campaignId)
+      : undefined;
+    const role = pack.roles.find((candidate) => candidate.id === campaign.player.roleId);
+    return orchestrateAI({
+      role: command.role,
+      task: command.task,
+      context: {
+        simulationTime: campaign.clock.ts,
+        playerRole: campaign.player.roleTitle,
+        selectedRecord: command.context?.selectedRecord,
+        recentEvents: campaign.eventLog.slice(-8),
+        availableActions: pack.actions.map(({ id, label, category }) => ({ id, label, category })),
+        authorityTags: role?.authorityTags ?? [],
+        knowledge: campaign.knowledge.filter((item) => item.classification !== "RESTRICTED").slice(-8),
+        participant: typeof command.context?.participant === "string" ? command.context.participant : undefined,
+        purpose: typeof command.context?.purpose === "string" ? command.context.purpose : undefined,
+        hiddenGMState,
+      },
+    });
+  }
+
+  async getDeveloperSnapshot(actor: AuthenticatedActor, campaignId: string): Promise<DeveloperSnapshot> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const campaign = await this.requireCampaign(owner.id, campaignId);
+    return projectForDeveloper(
+      campaign,
+      getScenarioPack(campaign.scenarioPackId),
+      buildCapabilityReport(actor, await this.persistence.checkHealth(), await this.fileHealth()),
+      hiddenStateBoundary(),
+    );
+  }
+
+  async exportCampaign(actor: AuthenticatedActor, campaignId: string) {
+    const owner = await this.persistence.resolveOwner(actor);
+    return exportCampaign(await this.requireCampaign(owner.id, campaignId));
+  }
+
+  async importCampaign(actor: AuthenticatedActor, serialized: string): Promise<PlayerCampaignProjection> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const campaign = importCampaign(serialized, { campaignId: newCampaignId(), availablePacks: scenarioPacks });
+    campaign.title = `${campaign.title} (Imported)`;
+    await this.persistence.createCampaignBundle(owner.id, campaign, defaultHiddenGMState(campaign.scenarioPackId));
+    return projectForPlayer(campaign);
+  }
+
+  private async requireCampaign(ownerId: string, campaignId: string) {
+    const campaign = await this.persistence.loadCampaign(ownerId, campaignId);
+    if (!campaign) throw new CampaignNotFoundError("Campaign not found");
+    return campaign;
+  }
+
+  private async prepareTrustedCommit(campaign: Awaited<ReturnType<DefaultSimulationApplicationService["requireCampaign"]>>, command: CommitCommand) {
+    const payload = structuredClone(command.payload);
+    delete payload.npcText;
+    if (command.actionId !== "core.scene_turn") return { ...command, payload, trustedServerFields: [] };
+    if (!campaign.activeScene) throw new Error("No live scene is active");
+    const playerText = typeof payload.playerText === "string" ? payload.playerText.trim() : "";
+    if (!playerText) throw new Error("playerText is required");
+    const proposal = await orchestrateAI({
+      role: "sceneActor",
+      task: playerText,
+      context: {
+        simulationTime: campaign.clock.ts,
+        playerRole: campaign.player.roleTitle,
+        participant: campaign.activeScene.participants[0],
+        purpose: campaign.activeScene.purpose,
+        selectedRecord: { id: campaign.activeScene.id, transcript: campaign.activeScene.transcript.slice(-6) },
+        recentEvents: campaign.eventLog.slice(-5),
+      },
+    });
+    const npcText = proposal.output.npcText;
+    if (typeof npcText !== "string" || !npcText.trim()) throw new Error("Scene Actor returned an invalid NPC response");
+    return { ...command, payload: { ...payload, npcText: npcText.trim() }, trustedServerFields: ["npcText"] };
+  }
+
+  private commitResponse(campaign: Parameters<typeof projectForPlayer>[0], receipt: ActionReceipt, replayed: boolean): CommitResponse {
+    const publicReceipt: Omit<ActionReceipt, "requestFingerprint"> = {
+      idempotencyKey: receipt.idempotencyKey,
+      actionId: receipt.actionId,
+      eventId: receipt.eventId,
+      createdIds: structuredClone(receipt.createdIds),
+      stateVersionAfter: receipt.stateVersionAfter,
+      committedAt: receipt.committedAt,
+    };
+    return { campaign: projectForPlayer(campaign), receipt: publicReceipt, replayed };
+  }
+
+  private async fileHealth() {
+    return this.fileStorage ? this.fileStorage.checkHealth() : { ok: false, code: "R2_UNAVAILABLE" as const };
+  }
+}
+
+function newCampaignId() { return `cmp-${crypto.randomUUID()}`; }
+function defaultHiddenGMState(scenarioPackId: string) {
+  return { engineSchemaVersion: 1, scenarioPackId, npcMotives: {}, privateClocks: [], futurePlans: [] };
+}
