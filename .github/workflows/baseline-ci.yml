@@ -74,6 +74,16 @@ jobs:
           cmp /tmp/simulation-os-a/SimulationOS.exe /tmp/simulation-os-b/SimulationOS.exe
           cmp /tmp/simulation-os-a/SimulationOS.pck /tmp/simulation-os-b/SimulationOS.pck
 
+      - name: Verify deterministic local-demo Windows export
+        run: |
+          mkdir -p /tmp/simulation-os-demo-a /tmp/simulation-os-demo-b
+          /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --export-release "Local Demo Windows Desktop" /tmp/simulation-os-demo-a/SimulationOSLocalDemo.exe
+          /tmp/godot-4.7.1/Godot_v4.7.1-stable_linux.x86_64 --headless --path clients/godot --export-release "Local Demo Windows Desktop" /tmp/simulation-os-demo-b/SimulationOSLocalDemo.exe
+          test -s /tmp/simulation-os-demo-a/SimulationOSLocalDemo.exe
+          file /tmp/simulation-os-demo-a/SimulationOSLocalDemo.exe | grep -q "PE32+ executable"
+          cmp /tmp/simulation-os-demo-a/SimulationOSLocalDemo.exe /tmp/simulation-os-demo-b/SimulationOSLocalDemo.exe
+          cmp /tmp/simulation-os-demo-a/SimulationOSLocalDemo.pck /tmp/simulation-os-demo-b/SimulationOSLocalDemo.pck
+
       - name: Verify immutable Sites baseline tag
         run: >-
           node scripts/verify-source-manifest.mjs

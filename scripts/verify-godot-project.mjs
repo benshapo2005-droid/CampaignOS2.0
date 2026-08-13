@@ -11,12 +11,23 @@ assert.match(project, /run\/main_scene="res:\/\/scenes\/main\.tscn"/);
 assert.match(project, /config\/features=PackedStringArray\("4\.7"\)/);
 
 const preset = await read("clients/godot/export_presets.cfg");
-assert.match(preset, /name="Windows Desktop"/);
-assert.match(preset, /platform="Windows Desktop"/);
-assert.match(preset, /binary_format\/architecture="x86_64"/);
-assert.match(preset, /codesign\/enable=false/);
-assert.match(preset, /application\/modify_resources=false/);
-assert.match(preset, /ssh_remote_deploy\/enabled=false/);
+const presetBlocks = preset.split(/\r?\n(?=\[preset\.\d+\])/);
+const standardPreset = presetBlocks.find((block) => block.includes('name="Windows Desktop"'));
+const demoPreset = presetBlocks.find((block) => block.includes('name="Local Demo Windows Desktop"'));
+assert.ok(standardPreset, "standard Windows export preset is missing");
+assert.ok(demoPreset, "local-demo Windows export preset is missing");
+assert.match(standardPreset, /platform="Windows Desktop"/);
+assert.match(standardPreset, /binary_format\/architecture="x86_64"/);
+assert.match(standardPreset, /codesign\/enable=false/);
+assert.match(standardPreset, /application\/modify_resources=false/);
+assert.match(standardPreset, /ssh_remote_deploy\/enabled=false/);
+assert.match(standardPreset, /custom_features=""/);
+assert.doesNotMatch(standardPreset, /local_demo/);
+assert.match(demoPreset, /custom_features="local_demo"/);
+
+const mainScript = await read("clients/godot/scripts/ui/main.gd");
+assert.match(mainScript, /LocalDemoMode\.runtime_enabled\(\)/);
+assert.doesNotMatch(mainScript, /get_environment\([^\n]*local_demo/i);
 
 const required = [
   "clients/godot/scenes/sign_in.tscn",
@@ -27,6 +38,7 @@ const required = [
   "clients/godot/scripts/net/dto_decoder.gd",
   "clients/godot/scripts/net/api_client.gd",
   "clients/godot/scripts/auth/oauth_coordinator.gd",
+  "clients/godot/scripts/build/local_demo_mode.gd",
   "clients/godot/scripts/ui/parity_workspace.gd",
 ];
 await Promise.all(required.map(read));
