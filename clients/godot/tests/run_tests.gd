@@ -233,6 +233,8 @@ func _test_local_demo_button_tracks_explicit_configuration() -> void:
 	if not sign_in.has_method("configure") or local_demo_button == null:
 		sign_in.free()
 		return
+	_expect(not local_demo_button.visible, "local demo button is hidden by default in the scene")
+	_expect(local_demo_button.disabled, "local demo button is disabled by default in the scene")
 	sign_in.local_demo_button = local_demo_button
 	sign_in.configure(false)
 	_expect(not local_demo_button.visible, "local demo button stays hidden when explicitly disabled")
