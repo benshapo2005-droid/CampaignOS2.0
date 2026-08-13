@@ -14,9 +14,16 @@ const rawScenarioPacks = [
 
 export const scenarioPacks: ScenarioPack[] = rawScenarioPacks.map(assertValidScenarioPack);
 
-export function getScenarioPack(id: string): ScenarioPack {
+export class ScenarioPackVersionUnavailableError extends Error {
+  readonly code = "SCENARIO_PACK_VERSION_UNAVAILABLE";
+}
+
+export function getScenarioPack(id: string, version?: string): ScenarioPack {
   const pack = scenarioPacks.find((candidate) => candidate.id === id);
   if (!pack) throw new Error(`Unknown Scenario Pack: ${id}`);
+  if (version !== undefined && pack.version !== version) {
+    throw new ScenarioPackVersionUnavailableError(`Scenario Pack version is not installed: ${id}@${version}`);
+  }
   return pack;
 }
 

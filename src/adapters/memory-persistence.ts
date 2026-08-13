@@ -136,6 +136,10 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
     await this.changeFileStatus(ownerId, campaignId, fileId, "failed");
   }
 
+  async beginStoredFileDeletion(ownerId: string, campaignId: string, fileId: string): Promise<void> {
+    await this.changeFileStatus(ownerId, campaignId, fileId, "deleting");
+  }
+
   async markStoredFileDeleted(ownerId: string, campaignId: string, fileId: string): Promise<void> {
     await this.changeFileStatus(ownerId, campaignId, fileId, "deleted");
   }
@@ -180,7 +184,7 @@ function evidenceFor(actor: AuthenticatedActor): IdentityEvidence[] {
   if (actor.source === "local_preview") {
     return [{ kind: "local_preview", value: actor.id, source: "local_preview" }];
   }
-  return [{ kind: "verified_email", value: actor.email.toLowerCase(), source: "sites_header" }];
+  return [{ kind: "verified_email", value: actor.email.toLowerCase(), source: actor.source }];
 }
 
 function aliasKey(evidence: IdentityEvidence) {

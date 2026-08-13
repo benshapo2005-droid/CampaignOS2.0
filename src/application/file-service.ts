@@ -91,6 +91,9 @@ export class FileApplicationService {
     const record = await this.dependencies.persistence.loadStoredFile(ownerId, campaignId, fileId);
     if (!record) throw new Error("Stored file not found");
     if (record.status === "deleted") return;
+    if (record.status !== "deleting") {
+      await this.dependencies.persistence.beginStoredFileDeletion(ownerId, campaignId, fileId);
+    }
     await this.dependencies.fileStorage.deleteFile(record.objectKey);
     await this.dependencies.persistence.markStoredFileDeleted(ownerId, campaignId, fileId);
   }

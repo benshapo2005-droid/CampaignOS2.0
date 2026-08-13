@@ -2,7 +2,7 @@ export type AuthenticatedActor = {
   id: string;
   email: string;
   displayName: string;
-  source: "sites_header" | "local_preview";
+  source: "sites_header" | "cloudflare_access" | "local_preview";
   platformAccountId: string | null;
   identityEvidence: IdentityEvidence[];
 };

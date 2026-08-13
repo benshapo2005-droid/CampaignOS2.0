@@ -15,6 +15,8 @@ import {
 } from "../kernel/index.ts";
 import type { ActionReceipt } from "../kernel/types.ts";
 import type { DeveloperSnapshot, PlayerCampaignProjection } from "../projections/types.ts";
+import { getPreparationDescriptor, type PreparationDescriptor } from "../registries/preparation.ts";
+import { ActionValidationError } from "../rules/action-validation.ts";
 import { getScenarioPack, scenarioPacks } from "../scenario/registry.ts";
 import { buildCapabilityReport, hiddenStateBoundary } from "./capabilities.ts";
 import type { AdvanceTimeCommand, AICommand, CommitCommand, CreateCampaignCommand } from "./commands.ts";
@@ -33,14 +35,22 @@ export type CommitResponse = {
   replayed: boolean;
 };
 
+export type ActionPreparation = {
+  campaignId: string;
+  stateVersion: number;
+  action: PreparationDescriptor;
+};
+
 export interface SimulationApplicationService {
   listCampaigns(actor: AuthenticatedActor): Promise<SimulationBootstrap>;
   createCampaign(actor: AuthenticatedActor, command: CreateCampaignCommand): Promise<PlayerCampaignProjection>;
   openCampaign(actor: AuthenticatedActor, campaignId: string): Promise<PlayerCampaignProjection>;
+  prepareAction(actor: AuthenticatedActor, campaignId: string, actionId: string): Promise<ActionPreparation>;
   commit(actor: AuthenticatedActor, command: CommitCommand): Promise<CommitResponse>;
   advanceTime(actor: AuthenticatedActor, command: AdvanceTimeCommand): Promise<CommitResponse>;
   requestAI(actor: AuthenticatedActor, command: AICommand): Promise<AIProposal>;
   getDeveloperSnapshot(actor: AuthenticatedActor, campaignId: string): Promise<DeveloperSnapshot>;
+  exportPlayerCampaign(actor: AuthenticatedActor, campaignId: string): Promise<string>;
   exportCampaign(actor: AuthenticatedActor, campaignId: string): Promise<string>;
   importCampaign(actor: AuthenticatedActor, serialized: string): Promise<PlayerCampaignProjection>;
 }
@@ -94,6 +104,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   async openCampaign(actor: AuthenticatedActor, campaignId: string): Promise<PlayerCampaignProjection> {
     const owner = await this.persistence.resolveOwner(actor);
     let campaign = await this.requireCampaign(owner.id, campaignId);
+    getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion);
     if (this.scheduler.hasDueEvents(campaign)) {
       const expectedVersion = campaign.stateVersion;
       const result = this.scheduler.advance(campaign, 0, `catch-up-open-${campaign.stateVersion}-${campaign.clock.lastEvaluationAt}`);
@@ -104,10 +115,21 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     return projectForPlayer(campaign);
   }
 
+  async prepareAction(actor: AuthenticatedActor, campaignId: string, actionId: string): Promise<ActionPreparation> {
+    const owner = await this.persistence.resolveOwner(actor);
+    const campaign = await this.requireCampaign(owner.id, campaignId);
+    const pack = getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion);
+    return {
+      campaignId: campaign.campaignId,
+      stateVersion: campaign.stateVersion,
+      action: getPreparationDescriptor(pack, actionId),
+    };
+  }
+
   async commit(actor: AuthenticatedActor, command: CommitCommand): Promise<CommitResponse> {
     const owner = await this.persistence.resolveOwner(actor);
     const current = await this.requireCampaign(owner.id, command.campaignId);
-    const pack = getScenarioPack(current.scenarioPackId);
+    const pack = getScenarioPack(current.scenarioPackId, current.scenarioPackVersion);
     const request = await this.prepareTrustedCommit(current, command);
     const result = commitAction(current, pack, request);
     if (!result.replayed) {
@@ -126,6 +148,9 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const owner = await this.persistence.resolveOwner(actor);
     const current = await this.requireCampaign(owner.id, command.campaignId);
     const result = this.scheduler.advance(current, command.minutes, command.idempotencyKey);
+    if (!result.replayed && current.stateVersion !== command.expectedVersion) {
+      throw new StateConflictError(current.stateVersion);
+    }
     if (!result.replayed) {
       const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
       if (!saved) throw new StateConflictError((await this.requireCampaign(owner.id, command.campaignId)).stateVersion);
@@ -136,24 +161,27 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   async requestAI(actor: AuthenticatedActor, command: AICommand): Promise<AIProposal> {
     const owner = await this.persistence.resolveOwner(actor);
     const campaign = await this.requireCampaign(owner.id, command.campaignId);
-    const pack = getScenarioPack(campaign.scenarioPackId);
+    const pack = getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion);
     const hiddenGMState = command.role === "director"
       ? await this.persistence.loadHiddenGMState(owner.id, command.campaignId)
       : undefined;
     const role = pack.roles.find((candidate) => candidate.id === campaign.player.roleId);
+    const selectedRecord = command.context?.selectedRecordId
+      ? resolvePlayerVisibleRecord(campaign, command.context.selectedRecordId)
+      : undefined;
     return orchestrateAI({
       role: command.role,
       task: command.task,
       context: {
         simulationTime: campaign.clock.ts,
         playerRole: campaign.player.roleTitle,
-        selectedRecord: command.context?.selectedRecord,
+        selectedRecord,
         recentEvents: campaign.eventLog.slice(-8),
         availableActions: pack.actions.map(({ id, label, category }) => ({ id, label, category })),
         authorityTags: role?.authorityTags ?? [],
         knowledge: campaign.knowledge.filter((item) => item.classification !== "RESTRICTED").slice(-8),
-        participant: typeof command.context?.participant === "string" ? command.context.participant : undefined,
-        purpose: typeof command.context?.purpose === "string" ? command.context.purpose : undefined,
+        participant: command.context?.participant,
+        purpose: command.context?.purpose,
         hiddenGMState,
       },
     });
@@ -164,7 +192,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const campaign = await this.requireCampaign(owner.id, campaignId);
     return projectForDeveloper(
       campaign,
-      getScenarioPack(campaign.scenarioPackId),
+      getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion),
       buildCapabilityReport(actor, await this.persistence.checkHealth(), await this.fileHealth()),
       hiddenStateBoundary(),
     );
@@ -173,6 +201,17 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   async exportCampaign(actor: AuthenticatedActor, campaignId: string) {
     const owner = await this.persistence.resolveOwner(actor);
     return exportCampaign(await this.requireCampaign(owner.id, campaignId));
+  }
+
+  async exportPlayerCampaign(actor: AuthenticatedActor, campaignId: string) {
+    const owner = await this.persistence.resolveOwner(actor);
+    const campaign = await this.requireCampaign(owner.id, campaignId);
+    return JSON.stringify({
+      format: "simulation-os-player-export",
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      campaign: projectForPlayer(campaign),
+    });
   }
 
   async importCampaign(actor: AuthenticatedActor, serialized: string): Promise<PlayerCampaignProjection> {
@@ -233,4 +272,22 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
 function newCampaignId() { return `cmp-${crypto.randomUUID()}`; }
 function defaultHiddenGMState(scenarioPackId: string) {
   return { engineSchemaVersion: 1, scenarioPackId, npcMotives: {}, privateClocks: [], futurePlans: [] };
+}
+
+function resolvePlayerVisibleRecord(campaign: Parameters<typeof projectForPlayer>[0], selectedRecordId: string) {
+  const projection = projectForPlayer(campaign);
+  const collections: unknown[][] = [
+    ...Object.values(projection.records),
+    projection.knowledge,
+    projection.timeline,
+    projection.dependencySummaries,
+  ];
+  for (const collection of collections) {
+    const record = collection.find((candidate) =>
+      typeof candidate === "object" && candidate !== null && "id" in candidate && candidate.id === selectedRecordId
+    );
+    if (record) return structuredClone(record);
+  }
+  if (projection.activeScene?.id === selectedRecordId) return structuredClone(projection.activeScene);
+  throw new ActionValidationError("REFERENCE_NOT_VISIBLE", "Selected record is not available to the player");
 }

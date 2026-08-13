@@ -36,6 +36,8 @@ export function createRouteHandlers(service: SimulationApplicationService) {
           case "import":
             return Response.json({ campaign: await service.importCampaign(actor, command.serialized) }, { status: 201 });
           case "export":
+            return Response.json({ serialized: await service.exportPlayerCampaign(actor, command.campaignId) });
+          case "ownerBackup":
             return Response.json({ serialized: await service.exportCampaign(actor, command.campaignId) });
           case "commit":
             return Response.json(await service.commit(actor, command));

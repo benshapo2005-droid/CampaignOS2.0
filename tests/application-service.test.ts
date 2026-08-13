@@ -51,6 +51,7 @@ class MemoryPersistence implements PersistenceAdapter {
   async createStoredFile(): Promise<void> { throw new Error("not used by simulation service tests"); }
   async finalizeStoredFile(): Promise<StoredFileRecord> { throw new Error("not used by simulation service tests"); }
   async markStoredFileFailed(): Promise<void> { throw new Error("not used by simulation service tests"); }
+  async beginStoredFileDeletion(): Promise<void> { throw new Error("not used by simulation service tests"); }
   async markStoredFileDeleted(): Promise<void> { throw new Error("not used by simulation service tests"); }
   async checkHealth(): Promise<PersistenceHealth> { return { ok: true }; }
 }
@@ -129,6 +130,114 @@ test("developer diagnostics are a separate projection and never include hidden v
   assert.ok(Array.isArray(snapshot.actionReceipts));
   assert.equal(JSON.stringify(snapshot).includes("withhold approval"), false);
   assert.equal("hiddenGMState" in snapshot, false);
+});
+
+test("preparation fails closed when the campaign pack version is not installed", async () => {
+  const campaign = campaignFixture();
+  campaign.scenarioPackVersion = "99.0.0";
+  const store = new MemoryPersistence(campaign);
+
+  await assert.rejects(
+    () => service(store).prepareAction(actor, campaign.campaignId, "reply_message"),
+    /Scenario Pack version is not installed: navy-jag-career@99\.0\.0/,
+  );
+});
+
+test("player export contains only the role-safe campaign projection", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+
+  const serialized = await service(store).exportPlayerCampaign(actor, "cmp-application");
+  const exported = JSON.parse(serialized) as Record<string, unknown>;
+  const campaign = exported.campaign as Record<string, unknown>;
+
+  assert.equal(exported.format, "simulation-os-player-export");
+  assert.equal(exported.formatVersion, 1);
+  assert.equal(campaign.campaignId, "cmp-application");
+  assert.equal("scheduledEvents" in campaign, false);
+  assert.equal("eventLog" in campaign, false);
+  assert.equal("actionReceipts" in campaign, false);
+  assert.equal(JSON.stringify(exported).includes("withhold approval"), false);
+});
+
+test("AI context resolves selected records from authoritative player-visible state", async () => {
+  const campaign = campaignFixture();
+  const selectedRecordId = campaign.records.messages[0]?.id;
+  assert.ok(selectedRecordId);
+  const store = new MemoryPersistence(campaign);
+
+  const proposal = await service(store).requestAI(actor, {
+    campaignId: campaign.campaignId,
+    role: "workAssistant",
+    task: "Draft a response based on this record.",
+    context: { selectedRecordId },
+  });
+
+  assert.ok(proposal.contextSummary.fieldsShared.includes("selectedRecord"));
+  await assert.rejects(
+    () => service(store).requestAI(actor, {
+      campaignId: campaign.campaignId,
+      role: "workAssistant",
+      task: "Use a missing record.",
+      context: { selectedRecordId: "record-not-visible" },
+    }),
+    /Selected record is not available/,
+  );
+});
+
+test("prepared actions and clock mutations are revalidated against authoritative version", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+  const application = service(store);
+  const preparation = await application.prepareAction(actor, "cmp-application", "send_message");
+
+  await application.commit(actor, {
+    campaignId: "cmp-application",
+    actionId: preparation.action.commitActionId ?? preparation.action.actionId,
+    expectedVersion: preparation.stateVersion,
+    idempotencyKey: "prepared-first-commit",
+    confirmed: true,
+    payload: { subject: "First", body: "Committed after preparation." },
+  });
+
+  await assert.rejects(
+    () => application.commit(actor, {
+      campaignId: "cmp-application",
+      actionId: preparation.action.commitActionId ?? preparation.action.actionId,
+      expectedVersion: preparation.stateVersion,
+      idempotencyKey: "prepared-stale-commit",
+      confirmed: true,
+      payload: { subject: "Stale", body: "Must be prepared again." },
+    }),
+    /current version 1/,
+  );
+
+  await assert.rejects(
+    () => application.advanceTime(actor, {
+      campaignId: "cmp-application",
+      expectedVersion: 0,
+      minutes: 60,
+      idempotencyKey: "stale-clock-advance",
+    }),
+    /current version 1/,
+  );
+});
+
+test("a lost clock response can replay without advancing time twice", async () => {
+  const store = new MemoryPersistence(campaignFixture());
+  const application = service(store);
+  const command = {
+    campaignId: "cmp-application",
+    expectedVersion: 0,
+    minutes: 60,
+    idempotencyKey: "clock-lost-response",
+  };
+
+  const first = await application.advanceTime(actor, command);
+  const replay = await application.advanceTime(actor, command);
+
+  assert.equal(first.replayed, false);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.campaign.stateVersion, 1);
+  assert.equal(replay.campaign.clock.ts, first.campaign.clock.ts);
 });
 
 test("scene turns ignore browser-supplied NPC dialogue and use validated orchestration output", async () => {

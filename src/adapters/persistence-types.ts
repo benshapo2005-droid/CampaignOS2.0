@@ -18,7 +18,7 @@ export type ResolvedOwner = {
 
 export type PersistenceHealth = { ok: true } | { ok: false; code: "D1_SCHEMA_UNAVAILABLE" };
 
-export type StoredFileStatus = "pending" | "available" | "failed" | "deleted";
+export type StoredFileStatus = "pending" | "available" | "failed" | "deleting" | "deleted";
 
 export type StoredFileRecord = {
   id: string;
@@ -54,6 +54,7 @@ export interface PersistenceAdapter {
   createStoredFile(record: StoredFileRecord): Promise<void>;
   finalizeStoredFile(ownerId: string, campaignId: string, fileId: string): Promise<StoredFileRecord>;
   markStoredFileFailed(ownerId: string, campaignId: string, fileId: string): Promise<void>;
+  beginStoredFileDeletion(ownerId: string, campaignId: string, fileId: string): Promise<void>;
   markStoredFileDeleted(ownerId: string, campaignId: string, fileId: string): Promise<void>;
   checkHealth(): Promise<PersistenceHealth>;
 }

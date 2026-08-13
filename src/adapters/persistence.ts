@@ -257,8 +257,17 @@ export class D1PersistenceAdapter implements PersistenceAdapter {
     await this.updateStoredFileStatus(ownerId, campaignId, fileId, "failed", "pending");
   }
 
+  async beginStoredFileDeletion(ownerId: string, campaignId: string, fileId: string): Promise<void> {
+    const db = await this.database();
+    const result = await db.prepare(`UPDATE stored_files SET status = 'deleting', updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND campaign_id = ? AND owner_id = ? AND status != 'deleted'`)
+      .bind(fileId, campaignId, ownerId)
+      .run();
+    if (Number(result.meta?.changes ?? 0) !== 1) throw new Error("Stored file deletion could not begin");
+  }
+
   async markStoredFileDeleted(ownerId: string, campaignId: string, fileId: string): Promise<void> {
-    await this.updateStoredFileStatus(ownerId, campaignId, fileId, "deleted");
+    await this.updateStoredFileStatus(ownerId, campaignId, fileId, "deleted", "deleting");
   }
 
   private async updateStoredFileStatus(
@@ -301,7 +310,7 @@ function normalizedEvidence(actor: AuthenticatedActor): IdentityEvidence[] {
   if (actor.source === "local_preview") {
     return [{ kind: "local_preview", value: actor.id, source: "local_preview" }];
   }
-  return [{ kind: "verified_email", value: actor.email.trim().toLowerCase(), source: "sites_header" }];
+  return [{ kind: "verified_email", value: actor.email.trim().toLowerCase(), source: actor.source }];
 }
 
 function defaultOwnerId() {

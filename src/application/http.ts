@@ -2,6 +2,7 @@ import { AuthenticationRequiredError } from "../adapters/authentication.ts";
 import { IdempotencyConflictError, StateConflictError } from "../kernel/index.ts";
 import { ActionValidationError } from "../rules/action-validation.ts";
 import { isRecord, issue, StructuredValidationError, type ValidationIssue } from "../schemas/validation.ts";
+import { ScenarioPackVersionUnavailableError } from "../scenario/registry.ts";
 import type { AICommand, AdvanceTimeCommand, CommitCommand, CreateCampaignCommand } from "./commands.ts";
 import { CampaignNotFoundError, StorageUnavailableError } from "./errors.ts";
 
@@ -9,6 +10,7 @@ export type ParsedSimulationOperation =
   | { operation: "create"; input: CreateCampaignCommand }
   | { operation: "import"; serialized: string }
   | { operation: "export"; campaignId: string }
+  | { operation: "ownerBackup"; campaignId: string }
   | ({ operation: "commit" } & CommitCommand)
   | ({ operation: "advance" } & AdvanceTimeCommand)
   | ({ operation: "ai" } & AICommand)
@@ -41,6 +43,7 @@ export function parseSimulationCommand(value: unknown): ParsedSimulationOperatio
     }
     case "import": return { operation, serialized: stringField(value.serialized, "serialized") };
     case "export": return { operation, campaignId: stringField(value.campaignId, "campaignId") };
+    case "ownerBackup": return { operation, campaignId: stringField(value.campaignId, "campaignId") };
     case "commit": {
       const request = objectField(value.request, "request");
       const issues: ValidationIssue[] = [];
@@ -61,6 +64,7 @@ export function parseSimulationCommand(value: unknown): ParsedSimulationOperatio
     case "advance": return {
       operation,
       campaignId: stringField(value.campaignId, "campaignId"),
+      expectedVersion: numberField(value.expectedVersion, "expectedVersion"),
       minutes: numberField(value.minutes, "minutes"),
       idempotencyKey: stringField(value.idempotencyKey, "idempotencyKey"),
     };
@@ -69,12 +73,24 @@ export function parseSimulationCommand(value: unknown): ParsedSimulationOperatio
       if (!["director", "sceneActor", "workAssistant", "openActionInterpreter"].includes(role)) {
         throw new StructuredValidationError([issue("role", "invalid_enum", "role is not a recognized AI role")]);
       }
+      const context = value.context === undefined ? {} : objectField(value.context, "context");
+      const issues: ValidationIssue[] = [];
+      const allowedContextFields = new Set(["selectedRecordId", "participant", "purpose"]);
+      for (const key of Object.keys(context)) {
+        if (!allowedContextFields.has(key)) {
+          issues.push(issue(`context.${key}`, "unknown_field", `context.${key} is not accepted`));
+        }
+      }
+      const selectedRecordId = collectOptionalString(context.selectedRecordId, "context.selectedRecordId", issues);
+      const participant = collectOptionalString(context.participant, "context.participant", issues);
+      const purpose = collectOptionalString(context.purpose, "context.purpose", issues);
+      if (issues.length) throw new StructuredValidationError(issues);
       return {
         operation,
         campaignId: stringField(value.campaignId, "campaignId"),
         role: role as AICommand["role"],
         task: stringField(value.task, "task"),
-        context: value.context === undefined ? {} : objectField(value.context, "context"),
+        context: { selectedRecordId, participant, purpose },
       };
     }
     case "developerSnapshot": return { operation, campaignId: stringField(value.campaignId, "campaignId") };
@@ -90,6 +106,7 @@ export function applicationErrorResponse(error: unknown): Response {
   if (error instanceof StateConflictError) return Response.json({ error: error.message, code: error.code, latestVersion: error.latestVersion }, { status: 409 });
   if (error instanceof IdempotencyConflictError) return jsonError(409, error.code, error.message);
   if (error instanceof StorageUnavailableError) return jsonError(503, error.code, "Simulation storage is temporarily unavailable");
+  if (error instanceof ScenarioPackVersionUnavailableError) return jsonError(409, error.code, error.message);
   if (error instanceof UnknownOperationError) return jsonError(400, error.code, error.message);
   return jsonError(500, "UNEXPECTED_ERROR", "Simulation OS encountered an unexpected error");
 }
@@ -121,4 +138,10 @@ function collectNumber(value: unknown, path: string, issues: ValidationIssue[]) 
   if (typeof value === "number" && Number.isFinite(value)) return value;
   issues.push(issue(path, "invalid_number", `${path} must be a finite number`));
   return 0;
+}
+function collectOptionalString(value: unknown, path: string, issues: ValidationIssue[]) {
+  if (value === undefined) return undefined;
+  if (typeof value === "string" && value.trim()) return value.trim();
+  issues.push(issue(path, "invalid_string", `${path} must be a non-empty string`));
+  return undefined;
 }
