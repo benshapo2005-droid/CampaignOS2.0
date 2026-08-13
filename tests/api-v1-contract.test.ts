@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createV1SimulationRouteHandlers } from "../app/api/v1/simulation/route.ts";
+import { createV1SimulationRouteHandlers } from "../src/application/simulation-http-handler.ts";
 import type { AuthenticatedActor } from "../src/adapters/authentication.ts";
 import { createCampaign, projectForPlayer } from "../src/kernel/index.ts";
 import { getScenarioPack, scenarioPacks } from "../src/scenario/registry.ts";
