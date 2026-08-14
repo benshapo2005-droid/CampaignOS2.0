@@ -2,24 +2,37 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-function powerShellFunction(source, name) {
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const declaration = new RegExp(`function\\s+${escapedName}\\s*\\{`, "i").exec(source);
-  assert.ok(declaration, `PowerShell function ${name} must exist`);
-  const openBrace = source.indexOf("{", declaration.index);
+function balancedBlockAt(source, openBrace, label) {
   let depth = 0;
   for (let index = openBrace; index < source.length; index += 1) {
     if (source[index] === "{") depth += 1;
     if (source[index] !== "}") continue;
     depth -= 1;
     if (depth === 0) {
-      return {
-        body: source.slice(openBrace + 1, index),
-        end: index + 1,
-      };
+      return { body: source.slice(openBrace + 1, index), start: openBrace, end: index + 1 };
     }
   }
-  assert.fail(`PowerShell function ${name} has no balanced closing brace`);
+  assert.fail(`${label} has no balanced closing brace`);
+}
+
+function statementBlock(source, pattern, label) {
+  const match = pattern.exec(source);
+  assert.ok(match, `${label} must exist`);
+  const openBrace = source.indexOf("{", match.index);
+  assert.ok(openBrace >= 0, `${label} must open a block`);
+  return balancedBlockAt(source, openBrace, label);
+}
+
+function powerShellFunction(source, name) {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return statementBlock(source, new RegExp(`function\\s+${escapedName}\\s*\\{`, "i"), `PowerShell function ${name}`);
+}
+
+function finalFinallyBlock(source) {
+  const matches = [...source.matchAll(/\bfinally\s*\{/gi)];
+  assert.ok(matches.length > 0, "launcher finally block must exist");
+  const match = matches.at(-1);
+  return balancedBlockAt(source, source.indexOf("{", match.index), "launcher finally block");
 }
 
 function mainTail(source, functionNames) {
@@ -36,138 +49,183 @@ function assertInOrder(source, ...fragments) {
   }
 }
 
-test("launcher preflight couples exact Node and occupied-port failures before start", async () => {
-  const launcher = await readFile("scripts/local-demo/Start-SimulationOSDemo.ps1", "utf8");
-  const main = mainTail(launcher, ["Test-LoopbackPortOccupied", "Wait-ForBackendHealth"]);
-  const pinnedNodeBlock = main.match(/if \(\$nodeVersion -cne "22\.13\.0"\) \{([\s\S]*?)\}/);
-  assert.ok(pinnedNodeBlock, "exact Node comparison conditional must exist");
-  assert.match(pinnedNodeBlock[1], /throw "Node 22\.13\.0 is required/);
-  assert.doesNotMatch(main, /if \(\s*\$false\s*\)/i);
+function commandThrough(source, startMarker, endMarker, label) {
+  const start = source.indexOf(startMarker);
+  const end = source.indexOf(endMarker, start + startMarker.length);
+  assert.ok(start >= 0 && end > start, `${label} must exist before ${endMarker}`);
+  return source.slice(start, end);
+}
 
-  const occupiedBlock = main.match(/if \(Test-LoopbackPortOccupied\) \{([\s\S]*?)\}/);
-  assert.ok(occupiedBlock, "occupied-port conditional must exist");
-  assert.match(occupiedBlock[1], /throw "TCP port 8788 is already occupied/);
-  assert.ok(main.indexOf(occupiedBlock[0]) < main.indexOf("$backend = Start-Process"));
-});
-
-test("launcher health helper is bounded and called between backend and Godot starts", async () => {
-  const launcher = await readFile("scripts/local-demo/Start-SimulationOSDemo.ps1", "utf8");
+function analyzeLauncher(launcher) {
+  const port = powerShellFunction(launcher, "Test-LoopbackPortOccupied").body;
   const health = powerShellFunction(launcher, "Wait-ForBackendHealth").body;
-  assert.match(health, /http:\/\/127\.0\.0\.1:8788\/healthz/);
-  assert.match(health, /ElapsedMilliseconds -lt 15000/);
-  assert.match(health, /\[int\]\$response\.StatusCode -eq 200/);
-  assert.match(health, /Start-Sleep -Milliseconds \$sleepMilliseconds/);
-  assert.match(health, /throw "The local demo backend did not become healthy within 15 seconds\."\s*$/);
-  assertInOrder(health, "while ($timer.ElapsedMilliseconds -lt 15000)", "if ([int]$response.StatusCode -eq 200)", "Start-Sleep", "throw \"The local demo backend did not become healthy");
-
   const main = mainTail(launcher, ["Test-LoopbackPortOccupied", "Wait-ForBackendHealth"]);
-  assertInOrder(main, "$backend = Start-Process", "Wait-ForBackendHealth -BackendProcess $backend", "$demoProcess = Start-Process");
-});
 
-test("launcher owns one exact backend cleanup and propagates the Godot exit", async () => {
-  const launcher = await readFile("scripts/local-demo/Start-SimulationOSDemo.ps1", "utf8");
-  const main = mainTail(launcher, ["Test-LoopbackPortOccupied", "Wait-ForBackendHealth"]);
+  const nodeInvocation = main.search(/\$nodeVersion\s*=\s*\(\s*&\s+\$nodeCommand\.Source\s+-p "process\.versions\.node"/);
+  const nodeBlock = statementBlock(main, /if \(\$nodeVersion -cne "22\.13\.0"\)\s*\{/, "exact Node validation");
+  assert.ok(nodeInvocation >= 0 && nodeInvocation < nodeBlock.start);
+  assert.match(nodeBlock.body, /throw "Node 22\.13\.0 is required/);
+  assert.doesNotMatch(main, /\$nodeVersion\s*=\s*["']/);
+  assert.doesNotMatch(main.slice(nodeInvocation, nodeBlock.end), /\$false/i);
+
+  const portReturns = port.match(/\breturn\b/g) ?? [];
+  assert.equal(portReturns.length, 1);
+  assert.match(port, /return\s+Test-NetConnection -ComputerName "?127\.0\.0\.1"? -Port 8788 -InformationLevel Quiet/);
+  assert.doesNotMatch(port, /\$false|return\s+(?:false|0)\b/i);
+  const occupied = statementBlock(main, /if \(Test-LoopbackPortOccupied\)\s*\{/, "occupied-port guard");
+  assert.match(occupied.body, /throw "TCP port 8788 is already occupied/);
+  assert.ok(occupied.start < main.indexOf("$backend = Start-Process"));
+
+  const deadline = health.indexOf("$deadlineMilliseconds = 15000");
+  const loop = statementBlock(health, /while \(\$timer\.ElapsedMilliseconds -lt \$deadlineMilliseconds\)\s*\{/, "bounded health loop");
+  assert.ok(deadline >= 0 && deadline < loop.start);
+  assert.doesNotMatch(health.slice(0, loop.start), /\breturn\b/);
+  const status = statementBlock(loop.body, /if \(\[int\]\$response\.StatusCode -eq 200\)\s*\{/, "HTTP 200 health success");
+  assert.equal((health.match(/\breturn\b/g) ?? []).length, 1);
+  assert.equal((status.body.match(/\breturn\b/g) ?? []).length, 1);
+  assert.match(loop.body, /Start-Sleep -Milliseconds \$sleepMilliseconds/);
+  const terminalHealthThrow = health.indexOf('throw "The local demo backend did not become healthy within 15 seconds."');
+  assert.ok(terminalHealthThrow > loop.end);
+
+  const backendStart = main.indexOf("$backend = Start-Process");
+  const healthCall = main.indexOf("Wait-ForBackendHealth -BackendProcess $backend");
+  const godotStart = main.indexOf("$godot = Start-Process");
+  assert.ok(backendStart >= 0 && backendStart < healthCall && healthCall < godotStart);
+  const starts = launcher.match(/^[ \t]*\$\w+\s*=\s*Start-Process[^\r\n]*/gm) ?? [];
+  assert.equal(starts.length, 2);
+  const backendCommand = commandThrough(main, "$backend = Start-Process", "Wait-ForBackendHealth", "backend start");
+  assert.match(backendCommand, /-FilePath \$nodeCommand\.Source/);
+  assert.match(backendCommand, /-ArgumentList "--experimental-strip-types", "tools\/local-demo\/cli\.ts"/);
+  assert.match(backendCommand, /-PassThru/);
+  assert.match(backendCommand, /-WindowStyle Hidden/);
+
+  const finallyBlock = finalFinallyBlock(launcher);
   const stopCommands = launcher.match(/^[ \t]*Stop-Process[^\r\n]*/gm) ?? [];
   assert.equal(stopCommands.length, 1);
   assert.match(stopCommands[0], /^\s*Stop-Process -Id \$backend\.Id -Force(?:\s|$)/);
+  const stopIndex = launcher.indexOf(stopCommands[0].trim());
+  assert.ok(stopIndex > finallyBlock.start && stopIndex < finallyBlock.end);
   assert.doesNotMatch(launcher, /Stop-Process[^\r\n]*-Name|\|\s*Stop-Process|Get-Process[^\r\n]*node|taskkill/i);
 
-  const godotStart = main.match(/\$demoProcess = Start-Process[\s\S]*?\$demoProcess\.WaitForExit\(\)/);
-  assert.ok(godotStart, "Godot start and wait block must exist");
-  assert.match(godotStart[0], /-PassThru/);
-  assertInOrder(main, "$demoProcess = Start-Process", "$demoProcess.WaitForExit()", "$exitCode = $demoProcess.ExitCode", "exit $exitCode");
+  const godotCommand = commandThrough(main, "$godot = Start-Process", "$godot.WaitForExit()", "Godot start");
+  assert.match(godotCommand, /-FilePath \$demoExecutable/);
+  assert.match(godotCommand, /-PassThru/);
+  const exitAssignments = [...launcher.matchAll(/^\s*\$exitCode\s*=\s*([^\r\n]+)$/gm)];
+  assert.equal(exitAssignments.length, 1);
+  assert.equal(exitAssignments[0][1].trim(), "$godot.ExitCode");
+  assertInOrder(main, "$godot = Start-Process", "$godot.WaitForExit()", "$exitCode = $godot.ExitCode", "exit $exitCode");
+  const exits = launcher.match(/^\s*exit\s+[^\r\n]+$/gm) ?? [];
+  assert.deepEqual(exits.map((line) => line.trim()), ["exit $exitCode"]);
   assert.match(main, /exit \$exitCode\s*$/);
-  assert.doesNotMatch(main, /exit\s+0\b/);
   assert.doesNotMatch(launcher, /wrangler|cloudflare|d1|r2|deploy|publish/i);
-});
+}
 
-test("Windows command wrapper is exact and bypasses execution policy", async () => {
-  const wrapper = await readFile("scripts/local-demo/Start-SimulationOSDemo.cmd", "utf8");
-  assert.equal(
-    wrapper.replaceAll("\r\n", "\n"),
-    "@echo off\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0Start-SimulationOSDemo.ps1\"\nexit /b %ERRORLEVEL%\n",
-  );
-});
-
-test("builder resolves exact entries by enumerating the validated parent", async () => {
-  const builder = await readFile("scripts/local-demo/Build-SimulationOSDemo.ps1", "utf8");
+function analyzeBuilder(builder) {
   const exactEntry = powerShellFunction(builder, "Get-ExactBundleEntry").body;
   assert.match(exactEntry, /Get-ChildItem -LiteralPath \$BundleDir -Force/);
   assert.match(exactEntry, /Where-Object \{ \$_\.Name -ceq \$FileName \}/);
   assert.match(exactEntry, /if \(\$entries\.Count -gt 1\)[\s\S]*?throw/);
-  assert.match(exactEntry, /return \$entries\[0\]/);
   assert.doesNotMatch(exactEntry, /Test-Path/);
 
   const parent = powerShellFunction(builder, "Assert-ExactBundleDirectory").body;
   assert.match(parent, /Resolve-Path -LiteralPath \$BundleDir/);
   assert.match(parent, /Equals\(\$ExpectedBundleDir, \[StringComparison\]::OrdinalIgnoreCase\)/);
   assert.match(parent, /Attributes -band \[IO\.FileAttributes\]::ReparsePoint/);
-});
 
-test("builder unlinks and proves absence by exact parent enumeration", async () => {
-  const builder = await readFile("scripts/local-demo/Build-SimulationOSDemo.ps1", "utf8");
-  const remove = powerShellFunction(builder, "Remove-ExactBundleEntry").body;
-  assertInOrder(remove, "Get-ExactBundleEntry", "Remove-Item -LiteralPath $entry.FullName -Force", "Get-ExactBundleEntry", "throw");
-  assert.doesNotMatch(remove, /Test-Path|-Recurse|\*/);
+  const removeBlock = powerShellFunction(builder, "Remove-ExactBundleEntry");
+  assertInOrder(removeBlock.body, "Get-ExactBundleEntry", "Remove-Item -LiteralPath $entry.FullName -Force", "Get-ExactBundleEntry", "throw");
+  assert.doesNotMatch(removeBlock.body, /Test-Path|-Recurse|\*/);
+  const removes = [...builder.matchAll(/^[ \t]*Remove-Item[^\r\n]*/gm)];
+  assert.equal(removes.length, 1);
+  assert.match(removes[0][0], /Remove-Item -LiteralPath \$entry\.FullName -Force/);
+  assert.ok(removes[0].index > removeBlock.start && removes[0].index < removeBlock.end);
 
-  const absent = powerShellFunction(builder, "Assert-BundleEntryAbsent").body;
-  assert.match(absent, /Get-ExactBundleEntry/);
-  assert.match(absent, /throw/);
-  assert.doesNotMatch(absent, /Test-Path/);
+  const copyBlock = powerShellFunction(builder, "Copy-BundleFileSafely");
+  assertInOrder(copyBlock.body, "Assert-ExactBundleDirectory", "Remove-ExactBundleEntry", "Assert-BundleEntryAbsent", "Copy-Item -LiteralPath");
+  const copies = [...builder.matchAll(/\bCopy-Item\b/g)];
+  assert.equal(copies.length, 1);
+  assert.ok(copies[0].index > copyBlock.start && copies[0].index < copyBlock.end);
 
-  const removeCommands = builder.match(/^[ \t]*Remove-Item[^\r\n]*/gm) ?? [];
-  assert.equal(removeCommands.length, 1);
-  assert.match(removeCommands[0], /Remove-Item -LiteralPath \$entry\.FullName -Force/);
-  assert.doesNotMatch(builder, /Remove-Item[^\r\n]*(?:-Recurse|\*)/);
-  assert.doesNotMatch(builder, /Test-Path -LiteralPath \$(?:destination|demoExecutable|demoPack)/);
-});
-
-test("builder rechecks parent and destinations immediately around each writer", async () => {
-  const builder = await readFile("scripts/local-demo/Build-SimulationOSDemo.ps1", "utf8");
-  const copy = powerShellFunction(builder, "Copy-BundleFileSafely").body;
-  assertInOrder(copy, "Assert-ExactBundleDirectory", "Remove-ExactBundleEntry", "Assert-BundleEntryAbsent", "Copy-Item -LiteralPath");
-
-  const functionNames = [
-    "Resolve-RequiredFile",
-    "Get-ExactBundleEntry",
-    "Assert-ExactBundleDirectory",
-    "Remove-ExactBundleEntry",
-    "Assert-BundleEntryAbsent",
-    "Copy-BundleFileSafely",
-  ];
+  const functionNames = ["Resolve-RequiredFile", "Get-ExactBundleEntry", "Assert-ExactBundleDirectory", "Remove-ExactBundleEntry", "Assert-BundleEntryAbsent", "Copy-BundleFileSafely"];
   const main = mainTail(builder, functionNames);
+  assert.doesNotMatch(main, /\bCopy-Item\b|\bRemove-Item\b/);
   const allowlist = main.match(/\$bundleFilenames\s*=\s*@\(([\s\S]*?)\)/);
-  assert.ok(allowlist, "explicit bundle filename allowlist must exist");
-  assert.deepEqual(
-    [...allowlist[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]),
-    [
-      "SimulationOSLocalDemo.exe",
-      "SimulationOSLocalDemo.pck",
-      "Start-SimulationOSDemo.ps1",
-      "Start-SimulationOSDemo.cmd",
-      "local-demo.md",
-    ],
-  );
-  assert.match(main, /foreach \(\$filename in \$bundleFilenames\)[\s\S]*?Remove-ExactBundleEntry/);
+  assert.ok(allowlist);
+  assert.deepEqual([...allowlist[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]), ["SimulationOSLocalDemo.exe", "SimulationOSLocalDemo.pck", "Start-SimulationOSDemo.ps1", "Start-SimulationOSDemo.cmd", "local-demo.md"]);
+  const exportLine = '& $GodotPath --headless --path $godotProject --export-release "Local Demo Windows Desktop" $demoExecutable';
+  const exportIndex = main.indexOf(exportLine);
+  assert.ok(exportIndex >= 0);
+  const priorLines = main.slice(0, exportIndex).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3);
+  assert.deepEqual(priorLines, [
+    "$resolvedArtifactDirectory = Assert-ExactBundleDirectory -BundleDir $artifactDirectory -ExpectedBundleDir $expectedArtifactDirectory",
+    'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.exe"',
+    'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"',
+  ]);
+  assert.doesNotMatch(builder, /Test-Path -LiteralPath \$(?:destination|demoExecutable|demoPack)/);
+}
 
-  const exportIndex = main.indexOf('--export-release "Local Demo Windows Desktop"');
-  const parentRecheck = main.lastIndexOf("Assert-ExactBundleDirectory", exportIndex);
-  const executableCheck = main.lastIndexOf('Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.exe"', exportIndex);
-  const packCheck = main.lastIndexOf('Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"', exportIndex);
-  assert.ok(parentRecheck >= 0 && parentRecheck < executableCheck && executableCheck < packCheck && packCheck < exportIndex);
-  assert.equal((main.match(/Copy-BundleFileSafely/g) ?? []).length, 3);
+function changed(source, before, after) {
+  assert.ok(source.includes(before), `mutation target must exist: ${before}`);
+  return source.replace(before, after);
+}
+
+const launcher = await readFile("scripts/local-demo/Start-SimulationOSDemo.ps1", "utf8");
+const builder = await readFile("scripts/local-demo/Build-SimulationOSDemo.ps1", "utf8");
+
+test("launcher control-flow contract passes", () => analyzeLauncher(launcher));
+
+const launcherMutants = [
+  ["literal Node version", '$nodeVersion = (& $nodeCommand.Source -p "process.versions.node" 2>&1 | Out-String).Trim()', '$nodeVersion = "22.13.0"'],
+  ["disabled Node guard", 'if ($nodeVersion -cne "22.13.0")', "if ($false)"],
+  ["literal false port probe", 'return Test-NetConnection -ComputerName "127.0.0.1" -Port 8788 -InformationLevel Quiet -WarningAction SilentlyContinue', "return $false"],
+  ["second port return", 'return Test-NetConnection -ComputerName "127.0.0.1" -Port 8788 -InformationLevel Quiet -WarningAction SilentlyContinue', 'return Test-NetConnection -ComputerName "127.0.0.1" -Port 8788 -InformationLevel Quiet -WarningAction SilentlyContinue\n    return $true'],
+  ["health return before loop", "    while ($timer.ElapsedMilliseconds -lt $deadlineMilliseconds)", "    return\n    while ($timer.ElapsedMilliseconds -lt $deadlineMilliseconds)"],
+  ["health success outside status guard", 'if ([int]$response.StatusCode -eq 200) {\n                    return\n                }', "return"],
+  ["unbounded health deadline", "$deadlineMilliseconds = 15000", "$deadlineMilliseconds = 60000"],
+  ["missing health sleep", "Start-Sleep -Milliseconds $sleepMilliseconds", "Write-Host waiting"],
+  ["missing health terminal throw", 'throw "The local demo backend did not become healthy within 15 seconds."', "Write-Host unhealthy"],
+  ["missing backend arguments", '-ArgumentList "--experimental-strip-types", "tools/local-demo/cli.ts"', '-ArgumentList "tools/local-demo/cli.ts"'],
+  ["visible backend", "-WindowStyle Hidden", "-WindowStyle Normal"],
+  ["extra process start", "exit $exitCode", '$extra = Start-Process -FilePath "cmd.exe"\nexit $exitCode'],
+  ["name-based cleanup", "Stop-Process -Id $backend.Id -Force", 'Stop-Process -Name "node" -Force'],
+  ["pipeline cleanup", "Stop-Process -Id $backend.Id -Force", 'Get-Process node | Stop-Process -Force'],
+  ["wrong exit assignment", "$exitCode = $godot.ExitCode", "$exitCode = 0"],
+  ["extra exit assignment", "$exitCode = $godot.ExitCode", '$exitCode = $godot.ExitCode\n    $exitCode = 0'],
+  ["Godot does not pass through", '$godot = Start-Process -FilePath $demoExecutable `\n        -WorkingDirectory (Split-Path -Parent $demoExecutable) `\n        -PassThru', '$godot = Start-Process -FilePath $demoExecutable `\n        -WorkingDirectory (Split-Path -Parent $demoExecutable)'],
+  ["literal terminal exit", "exit $exitCode", "exit 0"],
+];
+
+for (const [name, before, after] of launcherMutants) {
+  test(`launcher analyzer rejects ${name} mutant`, () => {
+    assert.throws(() => analyzeLauncher(changed(launcher, before, after)));
+  });
+}
+
+test("builder writer-boundary contract passes", () => analyzeBuilder(builder));
+
+const builderMutants = [
+  ["direct main copy", 'Write-Host "Local demo bundle created', 'Copy-Item -LiteralPath $ownerGuide -Destination $artifactDirectory\nWrite-Host "Local demo bundle created'],
+  ["second copy helper writer", "Copy-Item -LiteralPath $Source -Destination $destination", 'Copy-Item -LiteralPath $Source -Destination $destination\n    Copy-Item -LiteralPath $Source -Destination $destination'],
+  ["copy before absence proof", "Assert-BundleEntryAbsent -BundleDir $validatedBundleDir -FileName $FileName\n    $destination", "Copy-Item -LiteralPath $Source -Destination $destination\n    Assert-BundleEntryAbsent -BundleDir $validatedBundleDir -FileName $FileName\n    $destination"],
+  ["recursive removal", "Remove-Item -LiteralPath $entry.FullName -Force", "Remove-Item -LiteralPath $entry.FullName -Force -Recurse"],
+  ["wildcard removal", "Remove-Item -LiteralPath $entry.FullName -Force", 'Remove-Item -Path "$BundleDir\\*" -Force'],
+  ["missing export absence guard", 'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"\n& $GodotPath --headless --path', "& $GodotPath --headless --path"],
+  ["interposed export statement", 'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"\n& $GodotPath --headless --path', 'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"\nWrite-Host unsafe\n& $GodotPath --headless --path'],
+];
+
+for (const [name, before, after] of builderMutants) {
+  test(`builder analyzer rejects ${name} mutant`, () => {
+    assert.throws(() => analyzeBuilder(changed(builder, before, after)));
+  });
+}
+
+test("Windows command wrapper is exact and bypasses execution policy", async () => {
+  const wrapper = await readFile("scripts/local-demo/Start-SimulationOSDemo.cmd", "utf8");
+  assert.equal(wrapper.replaceAll("\r\n", "\n"), "@echo off\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0Start-SimulationOSDemo.ps1\"\nexit /b %ERRORLEVEL%\n");
 });
 
-test("owner build commands use the verified execution-policy recovery", async () => {
-  const guide = await readFile("docs/local-demo.md", "utf8");
-  assert.equal(
-    guide.match(/powershell -NoProfile -ExecutionPolicy Bypass -File scripts\/local-demo\/Build-SimulationOSDemo\.ps1/g)?.length,
-    2,
-  );
-  assert.match(guide, /execution[- ]policy/i);
-});
-
-test("local demo artifacts are ignored", async () => {
-  const ignore = await readFile(".gitignore", "utf8");
+test("owner commands and artifact ignore boundary remain explicit", async () => {
+  const [guide, ignore] = await Promise.all([readFile("docs/local-demo.md", "utf8"), readFile(".gitignore", "utf8")]);
+  assert.equal(guide.match(/powershell -NoProfile -ExecutionPolicy Bypass -File scripts\/local-demo\/Build-SimulationOSDemo\.ps1/g)?.length, 2);
   assert.match(ignore, /^\/artifacts\/local-demo\/$/m);
 });

@@ -12,13 +12,14 @@ function Wait-ForBackendHealth {
     )
 
     $healthUri = "http://127.0.0.1:8788/healthz"
+    $deadlineMilliseconds = 15000
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($timer.ElapsedMilliseconds -lt 15000) {
+    while ($timer.ElapsedMilliseconds -lt $deadlineMilliseconds) {
         if ($BackendProcess.HasExited) {
             throw "The local demo backend exited before it became healthy."
         }
 
-        $remainingMilliseconds = 15000 - [int]$timer.ElapsedMilliseconds
+        $remainingMilliseconds = $deadlineMilliseconds - [int]$timer.ElapsedMilliseconds
         $requestTimeout = [Math]::Max(1, [Math]::Min(1000, $remainingMilliseconds))
         $request = [Net.HttpWebRequest]::CreateHttp($healthUri)
         $request.Method = "GET"
@@ -41,7 +42,7 @@ function Wait-ForBackendHealth {
             # The backend may still be starting. Retry only within the fixed deadline.
         }
 
-        $sleepMilliseconds = [Math]::Min(200, 15000 - [int]$timer.ElapsedMilliseconds)
+        $sleepMilliseconds = [Math]::Min(200, $deadlineMilliseconds - [int]$timer.ElapsedMilliseconds)
         if ($sleepMilliseconds -gt 0) {
             Start-Sleep -Milliseconds $sleepMilliseconds
         }
@@ -51,7 +52,6 @@ function Wait-ForBackendHealth {
 }
 
 $backend = $null
-$exitCode = 1
 
 try {
     $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
@@ -81,16 +81,12 @@ try {
 
     Wait-ForBackendHealth -BackendProcess $backend
 
-    $demoProcess = Start-Process -FilePath $demoExecutable `
+    $godot = Start-Process -FilePath $demoExecutable `
         -WorkingDirectory (Split-Path -Parent $demoExecutable) `
         -PassThru
-    $demoProcess.WaitForExit()
-    $demoProcess.Refresh()
-    $exitCode = $demoProcess.ExitCode
-}
-catch {
-    [Console]::Error.WriteLine("Simulation OS local demo could not start: $($_.Exception.Message)")
-    $exitCode = 1
+    $godot.WaitForExit()
+    $godot.Refresh()
+    $exitCode = $godot.ExitCode
 }
 finally {
     if ($null -ne $backend) {
@@ -102,9 +98,7 @@ finally {
         }
         catch {
             [Console]::Error.WriteLine("The local demo backend process $($backend.Id) could not be stopped: $($_.Exception.Message)")
-            if ($exitCode -eq 0) {
-                $exitCode = 1
-            }
+            throw
         }
     }
 }
