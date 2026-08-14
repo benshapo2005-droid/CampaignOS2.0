@@ -95,6 +95,46 @@ test("opening a campaign performs due catch-up then returns only a player projec
   assert.equal(store.saveAttempts, 1);
 });
 
+test("repeated opens do not commit state for a due deferred scenario rule", async () => {
+  const campaign = campaignFixture();
+  campaign.dependencies.push({
+    id: "dependency-deferred-scenario",
+    type: "information_request",
+    title: "Deferred scenario response",
+    requestedFrom: "person-scenario",
+    createdAt: campaign.clock.ts,
+    dueAt: campaign.clock.ts,
+    status: "pending",
+    resolvedAt: null,
+    sourceEventId: campaign.eventLog[0]!.id,
+  });
+  campaign.scheduledEvents.push({
+    id: "scheduled-deferred-scenario",
+    dueAt: campaign.clock.ts,
+    ruleId: "scenario.dependency_response",
+    causeEventId: campaign.eventLog[0]!.id,
+    status: "pending",
+    payload: { dependencyId: "dependency-deferred-scenario" },
+    fingerprint: "deferred-scenario-fingerprint",
+  });
+  const initialEventCount = campaign.eventLog.length;
+  const initialReceiptCount = campaign.actionReceipts.length;
+  const store = new MemoryPersistence(campaign);
+  const application = service(store);
+
+  const first = await application.openCampaign(actor, campaign.campaignId);
+  const second = await application.openCampaign(actor, campaign.campaignId);
+
+  assert.equal(first.stateVersion, campaign.stateVersion);
+  assert.equal(second.stateVersion, campaign.stateVersion);
+  assert.equal(store.campaign.stateVersion, campaign.stateVersion);
+  assert.equal(store.campaign.eventLog.length, initialEventCount);
+  assert.equal(store.campaign.actionReceipts.length, initialReceiptCount);
+  assert.equal(store.campaign.scheduledEvents[0]?.status, "pending");
+  assert.equal(store.campaign.dependencies[0]?.status, "pending");
+  assert.equal(store.saveAttempts, 0);
+});
+
 test("application operations resolve a stable owner before accessing campaign storage", async () => {
   const store = new MemoryPersistence(campaignFixture());
   store.resolvedOwnerId = "owner-stable-1";

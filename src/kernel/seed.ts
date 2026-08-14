@@ -156,7 +156,7 @@ export function hydrateRichScenarioSeed(
         causeEventId: campaignCreatedEventId,
         status: "pending" as const,
         payload,
-        fingerprint: fingerprint({ ruleId: item.ruleId, dependencyId, dueAt, message: item.message }),
+        fingerprint: fingerprint({ ruleId: item.ruleId, dueAt, payload }),
       };
     }),
   };

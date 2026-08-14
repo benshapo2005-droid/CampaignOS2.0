@@ -1,4 +1,5 @@
 import type { CampaignState } from "./types.ts";
+import { isScheduledRuleExecutable } from "./scheduled-rules.ts";
 import { makeId } from "./util.ts";
 
 export function processDueScheduledEvents(
@@ -11,7 +12,7 @@ export function processDueScheduledEvents(
     .filter((scheduled) =>
       scheduled.status === "pending" &&
       scheduled.dueAt <= campaign.clock.ts &&
-      scheduled.ruleId.startsWith("generic."),
+      isScheduledRuleExecutable(scheduled.ruleId),
     )
     .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id));
 

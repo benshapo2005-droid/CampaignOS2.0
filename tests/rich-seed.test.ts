@@ -208,6 +208,13 @@ test("scenario dependency responses remain pending when due until their executor
 });
 
 test("scheduled message fields cannot override authoritative dependency linkage", () => {
+  const cleanCampaign = createCampaign({
+    campaignId: "cmp-rich-payload",
+    pack: richPack(),
+    roleId: "player",
+    identity: { displayName: "Alex Morgan" },
+    startAt: START,
+  });
   const pack = richPack() as unknown as {
     seed: { scheduledConsequences: Array<{ message: Record<string, unknown> }> };
   };
@@ -224,6 +231,7 @@ test("scheduled message fields cannot override authoritative dependency linkage"
 
   assert.equal(campaign.scheduledEvents[0]?.payload.dependencyId, campaign.dependencies[0]?.id);
   assert.equal("unexpected" in campaign.scheduledEvents[0]!.payload, false);
+  assert.equal(campaign.scheduledEvents[0]?.fingerprint, cleanCampaign.scheduledEvents[0]?.fingerprint);
 });
 
 test("clock-only seed preserves the existing fallback campaign byte for byte", () => {

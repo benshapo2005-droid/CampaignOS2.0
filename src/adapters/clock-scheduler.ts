@@ -1,4 +1,5 @@
 import { advanceAndCatchUp } from "../kernel/clock.ts";
+import { isScheduledRuleExecutable } from "../kernel/scheduled-rules.ts";
 import type { CampaignState, CommitResult } from "../kernel/types.ts";
 
 export interface ClockSchedulerAdapter {
@@ -13,7 +14,10 @@ export class CatchUpClockSchedulerAdapter implements ClockSchedulerAdapter {
 
   hasDueEvents(campaign: CampaignState) {
     return campaign.scheduledEvents.some(
-      (event) => event.status === "pending" && event.dueAt <= campaign.clock.ts,
+      (event) =>
+        event.status === "pending" &&
+        event.dueAt <= campaign.clock.ts &&
+        isScheduledRuleExecutable(event.ruleId),
     );
   }
 }

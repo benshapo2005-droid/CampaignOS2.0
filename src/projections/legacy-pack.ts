@@ -1,6 +1,6 @@
 import type { ScenarioPack } from "../scenario/types.ts";
 
-export function projectPackForLegacyClient(pack: ScenarioPack) {
+export function projectPackForLegacyClient(pack: ScenarioPack): ScenarioPack {
   return {
     id: pack.id,
     name: pack.name,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 
 const clientFiles = [
@@ -44,3 +45,42 @@ test("production browser bundles exclude server-only domain executors", async ()
     assert.equal(combined.includes(serverSymbol), false, `${serverSymbol} leaked into the browser bundle`);
   }
 });
+
+test("client simulation dependency closure excludes the exact scenario registry and content files", async () => {
+  const closure = await runtimeDependencyClosure("app/components/simulation/SimulationApp.tsx");
+
+  assert.equal(closure.has("src/scenario/registry.ts"), false);
+  assert.equal([...closure].some((file) => file.startsWith("scenarios/")), false);
+});
+
+async function runtimeDependencyClosure(entry) {
+  const visited = new Set();
+  const visit = async (file) => {
+    const normalized = file.replaceAll("\\", "/");
+    if (visited.has(normalized)) return;
+    visited.add(normalized);
+    const source = await readFile(normalized, "utf8");
+    const imports = [
+      ...source.matchAll(/(?:import(?!\s+type\b)[\s\S]*?from|export\s+[^;]*?from)\s+["']([^"']+)["']/g),
+    ].map((match) => match[1]).filter((specifier) => specifier.startsWith("."));
+    for (const specifier of imports) {
+      const base = path.posix.normalize(path.posix.join(path.posix.dirname(normalized), specifier));
+      const resolved = await resolveSourceFile(base);
+      if (resolved) await visit(resolved);
+    }
+  };
+  await visit(entry);
+  return visited;
+}
+
+async function resolveSourceFile(base) {
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, `${base}.mjs`, `${base}/index.ts`, `${base}/index.tsx`]) {
+    try {
+      await readFile(candidate, "utf8");
+      return candidate;
+    } catch {
+      // Try the next source extension.
+    }
+  }
+  return null;
+}
