@@ -18,10 +18,14 @@ var preparation: Dictionary = {}
 var active_action_surface: String = ""
 
 func _ready() -> void:
-	var api_base_url := _environment("SIMULATION_OS_API_BASE_URL", API_PATH_DEFAULT)
+	var local_demo_enabled := LocalDemoMode.runtime_enabled()
+	var api_base_url := LocalDemoMode.resolve_api_base_url(
+		local_demo_enabled,
+		_environment("SIMULATION_OS_API_BASE_URL", API_PATH_DEFAULT),
+		API_PATH_DEFAULT,
+	)
 	oauth.configure(api_base_url)
 	api.configure(api_base_url, oauth.session)
-	var local_demo_enabled := LocalDemoMode.runtime_enabled()
 	sign_in.configure(local_demo_enabled)
 	sign_in.sign_in_requested.connect(oauth.begin_sign_in)
 	sign_in.local_demo_requested.connect(_start_local_demo)

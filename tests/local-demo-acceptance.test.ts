@@ -170,10 +170,17 @@ test("the loopback HTTP API preserves the authoritative Navy JAG journey across 
   assert.equal(message.response.status, 200);
   const messageCampaign = campaignFrom(message.body);
   expectedVersion = messageCampaign.stateVersion;
-  const outboundMessage = messageCampaign.records.messages.find(({ direction, subject }) =>
-    direction === "sent" && subject === "Status"
+  const outboundMessages = messageCampaign.records.messages.filter(({ direction, from, to, subject, body, immutable, status }) =>
+    direction === "sent"
+    && from === "Alex Morgan"
+    && to === "Primary counterpart"
+    && subject === "Status"
+    && body === "Requesting review guidance."
+    && immutable === true
+    && status === "sent"
   );
-  assert.ok(outboundMessage);
+  assert.equal(outboundMessages.length, 1);
+  const outboundMessage = outboundMessages[0];
   assert.deepEqual({
     direction: outboundMessage.direction,
     from: outboundMessage.from,

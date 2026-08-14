@@ -31,10 +31,11 @@ func _initialize() -> void:
 	_test_all_pack_scene_compatibility_and_parity_view_models()
 	_test_document_submission_and_dependency_cancellation_compatibility()
 	_test_local_demo_gate_is_compile_feature_only()
+	_test_local_demo_api_base_is_fixed()
 	_test_local_demo_session_is_memory_only_and_expiring()
 	_test_local_demo_button_tracks_explicit_configuration()
 	if failures == 0:
-		print("Godot native tests passed: 21")
+		print("Godot native tests passed: 22")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -215,6 +216,12 @@ func _test_document_submission_and_dependency_cancellation_compatibility() -> vo
 func _test_local_demo_gate_is_compile_feature_only() -> void:
 	_expect(LocalDemoMode.enabled_for_features(PackedStringArray(["local_demo"])), "local demo feature enables demo entry")
 	_expect(not LocalDemoMode.enabled_for_features(PackedStringArray(["windows", "release"])), "ordinary Windows features do not enable demo entry")
+
+func _test_local_demo_api_base_is_fixed() -> void:
+	var fallback := "http://127.0.0.1:8788"
+	var supplied_override := "https://untrusted.example.invalid"
+	_expect(LocalDemoMode.resolve_api_base_url(true, supplied_override, fallback) == fallback, "local demo ignores a supplied API base URL")
+	_expect(LocalDemoMode.resolve_api_base_url(false, supplied_override, fallback) == supplied_override, "ordinary exports retain the configured API base URL")
 
 func _test_local_demo_session_is_memory_only_and_expiring() -> void:
 	var session := OAuthSession.new()

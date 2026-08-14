@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 
 function balancedBlockAt(source, openBrace, label) {
@@ -179,10 +182,17 @@ function analyzeLauncher(launcher) {
   const godotCommand = commandThrough(main, "$godot = Start-Process", "$godot.WaitForExit()", "Godot start");
   assert.match(godotCommand, /-FilePath \$demoExecutable/);
   assert.match(godotCommand, /-PassThru/);
+
+  const backendExitCaptures = [...launcher.matchAll(/^\s*\$backendExitedBeforeClientShutdown\s*=\s*([^\r\n]+)$/gm)];
+  assert.equal(backendExitCaptures.length, 1);
+  assert.equal(backendExitCaptures[0][1].trim(), "$backend.HasExited");
+  const backendFailure = statementBlock(main, /if \(\$backendExitedBeforeClientShutdown\)\s*\{/, "backend crash result");
+  assert.match(backendFailure.body, /\[Console\]::Error\.WriteLine\("The local demo backend exited while the client was running\."\)/);
+  assert.match(backendFailure.body, /\$exitCode\s*=\s*1/);
+  assert.match(main.slice(backendFailure.end), /else\s*\{\s*\$exitCode\s*=\s*\$godot\.ExitCode\s*\}/);
   const exitAssignments = [...launcher.matchAll(/^\s*\$exitCode\s*=\s*([^\r\n]+)$/gm)];
-  assert.equal(exitAssignments.length, 1);
-  assert.equal(exitAssignments[0][1].trim(), "$godot.ExitCode");
-  assertInOrder(main, "$godot = Start-Process", "$godot.WaitForExit()", "$exitCode = $godot.ExitCode", "exit $exitCode");
+  assert.deepEqual(exitAssignments.map((match) => match[1].trim()), ["1", "$godot.ExitCode"]);
+  assertInOrder(main, "$godot = Start-Process", "$godot.WaitForExit()", "$backendExitedBeforeClientShutdown = $backend.HasExited", "if ($backendExitedBeforeClientShutdown)", "$exitCode = 1", "else", "$exitCode = $godot.ExitCode", "exit $exitCode");
   const exits = launcher.match(/^\s*exit\s+[^\r\n]+$/gm) ?? [];
   assert.deepEqual(exits.map((line) => line.trim()), ["exit $exitCode"]);
   assert.match(main, /exit \$exitCode\s*$/);
@@ -268,8 +278,11 @@ const launcherMutants = [
   ["quoted process command", "exit $exitCode", '& "Start-Process" -FilePath "calc.exe"\nexit $exitCode'],
   ["name-based cleanup", "Stop-Process -Id $backend.Id -Force", 'Stop-Process -Name "node" -Force'],
   ["pipeline cleanup", "Stop-Process -Id $backend.Id -Force", 'Get-Process node | Stop-Process -Force'],
-  ["wrong exit assignment", "$exitCode = $godot.ExitCode", "$exitCode = 0"],
-  ["extra exit assignment", "$exitCode = $godot.ExitCode", '$exitCode = $godot.ExitCode\n    $exitCode = 0'],
+  ["disabled backend crash capture", "$backendExitedBeforeClientShutdown = $backend.HasExited", "$backendExitedBeforeClientShutdown = $false"],
+  ["disabled backend crash branch", "if ($backendExitedBeforeClientShutdown)", "if ($false)"],
+  ["successful backend crash exit", "$exitCode = 1", "$exitCode = 0"],
+  ["wrong Godot exit assignment", "$exitCode = $godot.ExitCode", "$exitCode = 0"],
+  ["extra exit assignment", "$exitCode = $godot.ExitCode", '$exitCode = $godot.ExitCode\n        $exitCode = 0'],
   ["Godot does not pass through", '$godot = Start-Process -FilePath $demoExecutable `\n        -WorkingDirectory (Split-Path -Parent $demoExecutable) `\n        -PassThru', '$godot = Start-Process -FilePath $demoExecutable `\n        -WorkingDirectory (Split-Path -Parent $demoExecutable)'],
   ["literal terminal exit", "exit $exitCode", "exit 0"],
 ];
@@ -312,4 +325,65 @@ test("owner commands and artifact ignore boundary remain explicit", async () => 
   const [guide, ignore] = await Promise.all([readFile("docs/local-demo.md", "utf8"), readFile(".gitignore", "utf8")]);
   assert.equal(guide.match(/powershell -NoProfile -ExecutionPolicy Bypass -File scripts\/local-demo\/Build-SimulationOSDemo\.ps1/g)?.length, 2);
   assert.match(ignore, /^\/artifacts\/local-demo\/$/m);
+});
+
+test("launcher returns nonzero when the healthy backend crashes before a zero-exit client closes", {
+  skip: process.platform !== "win32" || process.versions.node !== "22.13.0",
+  timeout: 15_000,
+}, async (context) => {
+  const repositoryRoot = await mkdtemp(join(tmpdir(), "simulation-os-launcher-crash-"));
+  context.after(async () => rm(repositoryRoot, { recursive: true, force: true }));
+
+  const scriptsDirectory = join(repositoryRoot, "scripts", "local-demo");
+  const toolsDirectory = join(repositoryRoot, "tools", "local-demo");
+  const artifactDirectory = join(repositoryRoot, "artifacts", "local-demo");
+  await Promise.all([
+    mkdir(scriptsDirectory, { recursive: true }),
+    mkdir(toolsDirectory, { recursive: true }),
+    mkdir(artifactDirectory, { recursive: true }),
+  ]);
+
+  const copiedLauncher = join(scriptsDirectory, "Start-SimulationOSDemo.ps1");
+  await copyFile("scripts/local-demo/Start-SimulationOSDemo.ps1", copiedLauncher);
+  await writeFile(join(toolsDirectory, "cli.ts"), `
+import { createServer } from "node:http";
+const server = createServer((request, response) => {
+  if (request.url !== "/healthz") {
+    response.writeHead(404).end();
+    return;
+  }
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end("{}");
+  setTimeout(() => process.exit(23), 250);
+});
+server.listen(8788, "127.0.0.1");
+`, "utf8");
+
+  const clientSource = join(repositoryRoot, "client.cs");
+  const clientExecutable = join(artifactDirectory, "SimulationOSLocalDemo.exe");
+  const compilerScript = join(repositoryRoot, "compile-client.ps1");
+  await writeFile(clientSource, `
+using System.Threading;
+public static class Program {
+    public static int Main() {
+        Thread.Sleep(1500);
+        return 0;
+    }
+}
+`, "utf8");
+  await writeFile(compilerScript, "param([string]$Source, [string]$Output)\nAdd-Type -Path $Source -OutputAssembly $Output -OutputType ConsoleApplication\n", "utf8");
+  const compiled = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", compilerScript, clientSource, clientExecutable], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  assert.equal(compiled.status, 0, compiled.stderr || compiled.stdout);
+
+  const launched = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", copiedLauncher], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}` },
+    timeout: 10_000,
+  });
+  assert.notEqual(launched.status, 0, `launcher stdout:\n${launched.stdout}`);
+  assert.match(launched.stderr, /The local demo backend exited while the client was running\./);
 });

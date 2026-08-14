@@ -85,8 +85,15 @@ try {
         -WorkingDirectory (Split-Path -Parent $demoExecutable) `
         -PassThru
     $godot.WaitForExit()
+    $backendExitedBeforeClientShutdown = $backend.HasExited
     $godot.Refresh()
-    $exitCode = $godot.ExitCode
+    if ($backendExitedBeforeClientShutdown) {
+        [Console]::Error.WriteLine("The local demo backend exited while the client was running.")
+        $exitCode = 1
+    }
+    else {
+        $exitCode = $godot.ExitCode
+    }
 }
 finally {
     if ($null -ne $backend) {
