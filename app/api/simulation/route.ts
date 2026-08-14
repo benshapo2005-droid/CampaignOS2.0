@@ -7,7 +7,8 @@ import {
   DefaultSimulationApplicationService,
   type SimulationApplicationService,
 } from "../../../src/application/simulation-service.ts";
-import { projectPackForLegacyClient } from "../../../src/projections/legacy-pack.ts";
+import { projectPackCatalogForLegacyClient } from "../../../src/projections/legacy-pack.ts";
+import { scenarioPackDefaultVersions } from "../../../src/scenario/registry.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +61,7 @@ export function createRouteHandlers(service: SimulationApplicationService) {
 function legacyBootstrap(bootstrap: Awaited<ReturnType<SimulationApplicationService["listCampaigns"]>>) {
   return {
     ...bootstrap,
-    packs: bootstrap.packs.map(projectPackForLegacyClient),
+    packs: projectPackCatalogForLegacyClient(bootstrap.packs, scenarioPackDefaultVersions),
   };
 }
 

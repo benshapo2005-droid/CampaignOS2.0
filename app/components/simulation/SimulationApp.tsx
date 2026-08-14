@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AIProposal, AIRole } from "../../../src/ai/types";
 import type { CampaignSummary, Capabilities, DeveloperSnapshot, PlayerCampaignProjection, PreparedAction } from "../../../src/client/types";
 import { useSimulationController } from "../../../src/client/useSimulationController";
+import { findScenarioPack, type ClientScenarioPack } from "../../../src/client/scenario-catalog";
 import { ENGINE_SCHEMA_VERSION } from "../../../src/kernel/types";
 import { isRegisteredModuleRenderer, type ModuleRendererId } from "../../../src/registries/modules";
 import { getPreparationDescriptor } from "../../../src/registries/preparation";
@@ -30,7 +31,7 @@ type WizardState = {
   briefing: string;
 };
 
-function defaultWizard(scenarioPacks: ScenarioPack[]): WizardState {
+function defaultWizard(scenarioPacks: ClientScenarioPack[]): WizardState {
   return {
     packId: scenarioPacks[0]?.id ?? "",
     roleId: scenarioPacks[0]?.roles[0]?.id ?? "",
@@ -53,7 +54,7 @@ export function SimulationApp({
   scenarioPacks,
 }: {
   initialDisplayName: string;
-  scenarioPacks: ScenarioPack[];
+  scenarioPacks: ClientScenarioPack[];
 }) {
   const controller = useSimulationController();
   const { campaigns, campaign, capabilities, developerSnapshot, loading, saving, notice, status, refreshIndex, clearNotice } = controller;
@@ -462,7 +463,7 @@ function StartScreen({
   onImport,
 }: {
   campaigns: CampaignSummary[];
-  scenarioPacks: ScenarioPack[];
+  scenarioPacks: ClientScenarioPack[];
   onContinue: (id: string) => void;
   onNew: () => void;
   onLibrary: () => void;
@@ -531,7 +532,7 @@ function Wizard({
 }: {
   step: number;
   value: WizardState;
-  scenarioPacks: ScenarioPack[];
+  scenarioPacks: ClientScenarioPack[];
   onChange: (patch: Partial<WizardState>) => void;
   onChoosePack: (id: string) => void;
   onStep: (step: number) => void;
@@ -593,7 +594,7 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
   return <div><span>{label}</span><strong>{value}</strong></div>;
 }
 
-function ScenarioLibrary({ scenarioPacks, onBack, onChoose }: { scenarioPacks: ScenarioPack[]; onBack: () => void; onChoose: (id: string) => void }) {
+function ScenarioLibrary({ scenarioPacks, onBack, onChoose }: { scenarioPacks: ClientScenarioPack[]; onBack: () => void; onChoose: (id: string) => void }) {
   return (
     <main className="library-screen"><header className="simple-header"><BrandMark compact /><button onClick={onBack}>Back to start</button></header><section className="library-intro"><span className="eyebrow">SCENARIO LIBRARY</span><h1>One engine, different worlds.</h1><p>Each pack supplies terminology, roles, modules, actions, authority, and seed conditions. The kernel remains unchanged.</p></section><section className="library-grid">{scenarioPacks.map((pack) => <article key={pack.id}><ScenarioMonogram pack={pack} /><span className="pack-version">PACK {pack.version}</span><h2>{pack.name}</h2><p>{packDescription(pack)}</p><dl><div><dt>Family</dt><dd>{familyLabel(pack.family)}</dd></div><div><dt>Role</dt><dd>{pack.roles[0]?.title}</dd></div><div><dt>Modules</dt><dd>{pack.modules.length}</dd></div></dl><div className="module-preview">{pack.modules.slice(0, 6).map((module) => <span key={module.id}>{module.label}</span>)}</div><button className="primary-button" onClick={() => onChoose(pack.id)}>Start this scenario</button></article>)}</section></main>
   );
@@ -814,14 +815,6 @@ function EmptyState({ title, body }: { title: string; body: string }) {
 
 function SceneBanner({ campaign }: { campaign: PlayerCampaignProjection; onOpen: () => void }) {
   return <div className="scene-banner"><span className="live-indicator">LIVE</span><strong>{campaign.activeScene?.purpose}</strong><small>{campaign.activeScene?.participants.join(", ")}</small></div>;
-}
-
-function findScenarioPack(scenarioPacks: ScenarioPack[], id: string, version?: string): ScenarioPack {
-  const pack = scenarioPacks.find((candidate) =>
-    candidate.id === id && (version === undefined || candidate.version === version)
-  );
-  if (!pack) throw new Error(`Scenario Pack is not available to this client: ${id}${version ? `@${version}` : ""}`);
-  return pack;
 }
 
 function actionForHandler(pack: ScenarioPack, handler: string) {

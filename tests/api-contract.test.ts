@@ -18,10 +18,11 @@ function campaignFixture() {
   });
 }
 
-function serviceFixture(pack: ScenarioPack = getScenarioPack("custom-sandbox")) {
+function serviceFixture(packOrPacks: ScenarioPack | ScenarioPack[] = getScenarioPack("custom-sandbox")) {
   const campaign = campaignFixture();
+  const packs = Array.isArray(packOrPacks) ? packOrPacks : [packOrPacks];
   return {
-    async listCampaigns() { return { campaigns: [], packs: [pack], actor: { id: "owner@example.com", email: "owner@example.com", displayName: "Owner", source: "sites_header" as const, platformAccountId: null, identityEvidence: [{ kind: "verified_email" as const, value: "owner@example.com", source: "sites_header" as const }] }, capabilities: {} }; },
+    async listCampaigns() { return { campaigns: [], packs, actor: { id: "owner@example.com", email: "owner@example.com", displayName: "Owner", source: "sites_header" as const, platformAccountId: null, identityEvidence: [{ kind: "verified_email" as const, value: "owner@example.com", source: "sites_header" as const }] }, capabilities: {} }; },
     async openCampaign() { return projectForPlayer(campaign); },
     async createCampaign() { return projectForPlayer(campaign); },
     async importCampaign() { return projectForPlayer(campaign); },
@@ -63,6 +64,20 @@ test("legacy bootstrap projects public pack fields without server-only rich seed
   assert.deepEqual(projected.seed, { clock: pack.seed.clock });
   assert.equal(JSON.stringify(projected).includes("Server-only response."), false);
   assert.equal(JSON.stringify(projected).includes("Server-only body"), false);
+});
+
+test("legacy bootstrap marks only the explicitly configured default pack version", async () => {
+  const defaultPack = structuredClone(getScenarioPack("custom-sandbox"));
+  const newerPack = { ...structuredClone(defaultPack), version: "0.2.0" };
+  const handlers = createRouteHandlers(serviceFixture([newerPack, defaultPack]));
+
+  const response = await handlers.GET(new Request("https://simulation.test/api/simulation", { headers }));
+  const body = await response.json() as { packs: Array<{ version: string; isDefault?: boolean }> };
+
+  assert.deepEqual(body.packs.map(({ version, isDefault }) => ({ version, isDefault })), [
+    { version: "0.2.0", isDefault: false },
+    { version: "0.1.0", isDefault: true },
+  ]);
 });
 
 test("campaign GET returns a player projection without diagnostics", async () => {
