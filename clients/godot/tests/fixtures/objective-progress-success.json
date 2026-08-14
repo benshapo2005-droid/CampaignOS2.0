@@ -1,0 +1,40 @@
+{
+  "apiVersion": "1",
+  "requestId": "fixture-objective-progress-1",
+  "data": {
+    "campaign": {
+      "engineSchemaVersion": 1,
+      "campaignId": "cmp-synthetic-objectives",
+      "title": "Synthetic Objective Scenario",
+      "scenarioPackId": "synthetic-objectives",
+      "scenarioPackVersion": "1.0.0",
+      "stateVersion": 4,
+      "clock": {},
+      "player": {},
+      "records": {},
+      "timeline": [],
+      "dependencySummaries": [],
+      "progress": {
+        "status": "in_progress",
+        "completed": 1,
+        "total": 2,
+        "objectives": [
+          {
+            "id": "review-record",
+            "title": "Review the record",
+            "description": "Complete the review.",
+            "playerHint": "Finish the open work.",
+            "status": "completed"
+          },
+          {
+            "id": "secure-approval",
+            "title": "Secure approval",
+            "description": "Resolve the remaining approval.",
+            "playerHint": "Complete the next active step.",
+            "status": "active"
+          }
+        ]
+      }
+    }
+  }
+}

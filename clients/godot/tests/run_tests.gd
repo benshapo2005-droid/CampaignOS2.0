@@ -15,6 +15,8 @@ func _initialize() -> void:
 	_test_campaign_list_fixture()
 	_test_pack_catalog_rejects_hidden_config()
 	_test_player_projection_fixture()
+	_test_objective_progress_fixture_is_strictly_cached()
+	_test_malformed_or_unknown_progress_is_rejected()
 	_test_hidden_state_is_rejected()
 	_test_unknown_campaign_field_is_rejected()
 	_test_nested_authoritative_field_is_rejected()
@@ -35,7 +37,7 @@ func _initialize() -> void:
 	_test_local_demo_session_is_memory_only_and_expiring()
 	_test_local_demo_button_tracks_explicit_configuration()
 	if failures == 0:
-		print("Godot native tests passed: 22")
+		print("Godot native tests passed: 24")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -70,6 +72,32 @@ func _test_player_projection_fixture() -> void:
 	var campaign: Dictionary = (decoded.get("data", {}) as Dictionary).get("campaign", {})
 	_expect(campaign.get("campaignId") == "cmp-navy-jag", "player projection preserves campaign identity")
 	_expect(campaign.get("stateVersion") == 3, "player projection preserves authoritative version")
+	var progress: Dictionary = campaign.get("progress", {})
+	_expect(progress.get("status") == "complete" and progress.get("completed") == 0 and progress.get("total") == 0 and (progress.get("objectives", []) as Array).is_empty(), "packs without objectives cache empty complete progress")
+
+func _test_objective_progress_fixture_is_strictly_cached() -> void:
+	var decoded: Dictionary = DtoDecoder.decode_campaign(_fixture("objective-progress-success.json"))
+	_expect(decoded.get("ok") == true, "objective progress fixture decodes")
+	var progress: Dictionary = ((decoded.get("data", {}) as Dictionary).get("campaign", {}) as Dictionary).get("progress", {})
+	_expect(progress.get("status") == "in_progress", "progress status is cached")
+	_expect(progress.get("completed") == 1 and progress.get("total") == 2, "progress counts are cached")
+	var objectives: Array = progress.get("objectives", [])
+	_expect(objectives.size() == 2, "safe objective summaries are cached")
+	if objectives.size() == 2:
+		_expect((objectives[0] as Dictionary).keys().all(func(field: Variant) -> bool: return field in ["id", "title", "description", "playerHint", "status"]), "objective cache contains only explicit safe fields")
+
+func _test_malformed_or_unknown_progress_is_rejected() -> void:
+	var unknown_fixture: Dictionary = _fixture("objective-progress-success.json")
+	var unknown_progress: Dictionary = ((unknown_fixture.get("data", {}) as Dictionary).get("campaign", {}) as Dictionary).get("progress", {})
+	(unknown_progress.get("objectives", [])[0] as Dictionary)["allOf"] = [{"kind": "event_committed", "actionId": "hidden"}]
+	var unknown_decoded: Dictionary = DtoDecoder.decode_campaign(unknown_fixture)
+	_expect(unknown_decoded.get("ok") == false and unknown_decoded.get("code") == "UNSAFE_DTO", "unknown nested objective fields fail closed")
+
+	var malformed_fixture: Dictionary = _fixture("objective-progress-success.json")
+	var malformed_progress: Dictionary = ((malformed_fixture.get("data", {}) as Dictionary).get("campaign", {}) as Dictionary).get("progress", {})
+	malformed_progress["completed"] = 3
+	var malformed_decoded: Dictionary = DtoDecoder.decode_campaign(malformed_fixture)
+	_expect(malformed_decoded.get("ok") == false and malformed_decoded.get("code") == "MALFORMED_RESPONSE", "inconsistent progress counts fail closed")
 
 func _test_hidden_state_is_rejected() -> void:
 	var fixture: Dictionary = _fixture("campaign-open-success.json")

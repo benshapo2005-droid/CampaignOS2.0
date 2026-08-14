@@ -152,6 +152,45 @@ export type ScenarioSeed = {
   sceneProfiles?: ScenarioSeedSceneProfile[];
 };
 
+export type ScenarioRecordStatusPredicate = { kind: "record_status"; record: string } & (
+  | { recordType: "task"; status: "open" | "blocked" | "completed" }
+  | { recordType: "calendar"; status: "scheduled" | "completed" | "cancelled" }
+  | { recordType: "matter"; status: "active" | "paused" | "closed" }
+  | { recordType: "document"; status: "draft" | "final" | "submitted" }
+);
+
+export type ScenarioEventCommittedPredicate = {
+  kind: "event_committed";
+  actionId: string;
+};
+
+export type ScenarioInteractionWithPredicate = {
+  kind: "interaction_with";
+  person: string;
+};
+
+export type ScenarioDependencyStatusPredicate = {
+  kind: "dependency_status";
+  dependency: string;
+  status: "pending" | "resolved" | "cancelled";
+};
+
+export type ScenarioObjectivePredicate =
+  | ScenarioRecordStatusPredicate
+  | ScenarioEventCommittedPredicate
+  | ScenarioInteractionWithPredicate
+  | ScenarioDependencyStatusPredicate;
+
+export type ScenarioObjective = {
+  id: string;
+  title: string;
+  description: string;
+  playerHint: string;
+  order: number;
+  dependsOn?: string[];
+  allOf: ScenarioObjectivePredicate[];
+};
+
 export type ScenarioPack = {
   id: string;
   name: string;
@@ -162,6 +201,7 @@ export type ScenarioPack = {
   modules: ScenarioModule[];
   actions: ScenarioAction[];
   seed: ScenarioSeed;
+  objectives?: ScenarioObjective[];
   recordTypes?: Array<Record<string, unknown>>;
   authorityRules?: Array<Record<string, unknown>>;
   relationshipDimensions?: string[];

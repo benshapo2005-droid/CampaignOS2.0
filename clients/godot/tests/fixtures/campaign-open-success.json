@@ -35,6 +35,12 @@
         "realism": "strict", "directorMode": "quiet",
         "worldAutonomy": "reactive", "timeGranularity": "workday"
       },
+      "progress": {
+        "status": "complete",
+        "completed": 0,
+        "total": 0,
+        "objectives": []
+      },
       "timeline": [],
       "dependencySummaries": []
     }

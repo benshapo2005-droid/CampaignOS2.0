@@ -16,18 +16,19 @@ const actor: AuthenticatedActor = {
 };
 
 function serviceFixture() {
+  const pack = getScenarioPack("navy-jag-career", "0.1.0");
   const campaign = createCampaign({
     campaignId: "cmp-v1",
-    pack: getScenarioPack("navy-jag-career", "0.1.0"),
+    pack,
     roleId: "junior-jag",
     identity: { displayName: "Alex Morgan" },
     startAt: "2030-01-01T09:00:00.000Z",
   });
   return {
     async listCampaigns() { return { campaigns: [], packs: scenarioPacks, actor, capabilities: {} }; },
-    async openCampaign() { return projectForPlayer(campaign); },
-    async createCampaign() { return projectForPlayer(campaign); },
-    async importCampaign() { return projectForPlayer(campaign); },
+    async openCampaign() { return projectForPlayer(campaign, pack); },
+    async createCampaign() { return projectForPlayer(campaign, pack); },
+    async importCampaign() { return projectForPlayer(campaign, pack); },
     async exportCampaign() { return JSON.stringify({ format: "simulation-os-owner-backup" }); },
     async exportPlayerCampaign() { return JSON.stringify({ format: "simulation-os-player-export" }); },
     async prepareAction() {
@@ -61,6 +62,10 @@ test("v1 GET returns a versioned success envelope with a request id", async () =
   assert.equal(body.apiVersion, "1");
   assert.equal(body.requestId, "req-1");
   assert.ok((body.data as Record<string, unknown>).campaign);
+  assert.deepEqual(
+    ((body.data as { campaign: { progress: unknown } }).campaign).progress,
+    { status: "complete", completed: 0, total: 0, objectives: [] },
+  );
   assert.equal("error" in body, false);
 });
 

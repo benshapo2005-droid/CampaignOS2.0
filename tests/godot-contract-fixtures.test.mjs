@@ -12,9 +12,21 @@ test("Godot fixtures use API v1 envelopes and role-safe projections", async () =
   assert.ok(list.requestId && opened.requestId);
   assert.equal(list.data.campaigns[0].scenarioPackVersion, "0.1.0");
   assert.equal(opened.data.campaign.stateVersion, 3);
+  assert.deepEqual(opened.data.campaign.progress, { status: "complete", completed: 0, total: 0, objectives: [] });
   for (const forbidden of ["scheduledEvents", "eventLog", "actionReceipts", "hiddenGMState", "npcMotives", "privateClocks", "futurePlans"]) {
     assert.equal(Object.hasOwn(opened.data.campaign, forbidden), false, `fixture leaks ${forbidden}`);
   }
+});
+
+test("synthetic Godot objective fixture contains only safe progress summaries", async () => {
+  const opened = await fixture("objective-progress-success.json");
+  const progress = opened.data.campaign.progress;
+  assert.equal(progress.status, "in_progress");
+  assert.equal(progress.completed, 1);
+  assert.equal(progress.total, 2);
+  assert.deepEqual(Object.keys(progress.objectives[0]), ["id", "title", "description", "playerHint", "status"]);
+  assert.equal(JSON.stringify(progress).includes("allOf"), false);
+  assert.equal(JSON.stringify(progress).includes("dependsOn"), false);
 });
 
 test("Godot conflict fixture requires authoritative refresh", async () => {

@@ -9,7 +9,7 @@ const FORBIDDEN_CAMPAIGN_FIELDS: PackedStringArray = [
 const ALLOWED_CAMPAIGN_FIELDS: PackedStringArray = [
 	"engineSchemaVersion", "campaignId", "title", "scenarioPackId", "scenarioPackVersion",
 	"stateVersion", "clock", "player", "navigation", "records", "knowledge", "relationships",
-	"activeScene", "settings", "timeline", "dependencySummaries",
+	"activeScene", "settings", "progress", "timeline", "dependencySummaries",
 ]
 const FORBIDDEN_KEYS_ANYWHERE: PackedStringArray = [
 	"scheduledEvents", "eventLog", "actionReceipts", "hiddenGMState", "npcMotives",
@@ -130,8 +130,59 @@ static func decode_campaign(value: Variant) -> Dictionary:
 			return _failure("UNSAFE_DTO", "Player campaign included forbidden field: %s" % field)
 	if not _valid_campaign(campaign):
 		return _failure("MALFORMED_RESPONSE", "Player campaign projection is invalid")
+	var progress_result := _decode_progress(campaign.get("progress"))
+	if progress_result.get("ok") != true:
+		return progress_result
+	campaign["progress"] = progress_result.progress
 	(decoded.data as Dictionary)["campaign"] = _safe_campaign_cache(campaign)
 	return decoded
+
+static func _decode_progress(value: Variant) -> Dictionary:
+	if not value is Dictionary:
+		return _failure("MALFORMED_RESPONSE", "Player campaign progress must be an object")
+	var progress := value as Dictionary
+	var allowed_progress_fields := ["status", "completed", "total", "objectives"]
+	for field: Variant in progress.keys():
+		if not allowed_progress_fields.has(str(field)):
+			return _failure("UNSAFE_DTO", "Player campaign progress included unknown field: %s" % field)
+	if not ["in_progress", "complete"].has(progress.get("status")):
+		return _failure("MALFORMED_RESPONSE", "Player campaign progress status is invalid")
+	if not _is_nonnegative_integer(progress.get("completed")) or not _is_nonnegative_integer(progress.get("total")):
+		return _failure("MALFORMED_RESPONSE", "Player campaign progress counts are invalid")
+	if not progress.get("objectives") is Array:
+		return _failure("MALFORMED_RESPONSE", "Player campaign progress objectives must be an array")
+	var safe_objectives: Array = []
+	var completed_count := 0
+	var objective_ids: Dictionary = {}
+	var allowed_objective_fields := ["id", "title", "description", "playerHint", "status"]
+	for candidate: Variant in progress.objectives:
+		if not candidate is Dictionary:
+			return _failure("MALFORMED_RESPONSE", "Player campaign objective must be an object")
+		var objective := candidate as Dictionary
+		for field: Variant in objective.keys():
+			if not allowed_objective_fields.has(str(field)):
+				return _failure("UNSAFE_DTO", "Player campaign objective included unknown field: %s" % field)
+		if not _nonempty_string(objective.get("id")) or not _nonempty_string(objective.get("title")) or not _nonempty_string(objective.get("description")) or not _nonempty_string(objective.get("playerHint")):
+			return _failure("MALFORMED_RESPONSE", "Player campaign objective text is invalid")
+		if objective_ids.has(objective.id):
+			return _failure("MALFORMED_RESPONSE", "Player campaign objective IDs must be unique")
+		objective_ids[objective.id] = true
+		if not ["locked", "active", "completed"].has(objective.get("status")):
+			return _failure("MALFORMED_RESPONSE", "Player campaign objective status is invalid")
+		if objective.status == "completed":
+			completed_count += 1
+		safe_objectives.append(_copy_fields(objective, allowed_objective_fields))
+	if progress.total != safe_objectives.size() or progress.completed != completed_count:
+		return _failure("MALFORMED_RESPONSE", "Player campaign progress counts are inconsistent")
+	var expected_status := "complete" if completed_count == safe_objectives.size() else "in_progress"
+	if progress.status != expected_status:
+		return _failure("MALFORMED_RESPONSE", "Player campaign progress summary status is inconsistent")
+	return {"ok": true, "progress": {
+		"status": progress.status,
+		"completed": progress.completed,
+		"total": progress.total,
+		"objectives": safe_objectives,
+	}}
 
 static func decode_preparation(value: Variant) -> Dictionary:
 	var decoded: Dictionary = decode_envelope(value)
@@ -187,6 +238,7 @@ static func _valid_campaign(value: Dictionary) -> bool:
 		and value.get("clock") is Dictionary
 		and value.get("player") is Dictionary
 		and value.get("records") is Dictionary
+		and value.get("progress") is Dictionary
 		and value.get("timeline") is Array
 		and value.get("dependencySummaries") is Array
 	)
@@ -196,6 +248,9 @@ static func _nonempty_string(value: Variant) -> bool:
 
 static func _is_integer_number(value: Variant) -> bool:
 	return value is int or (value is float and is_equal_approx(value as float, floorf(value as float)))
+
+static func _is_nonnegative_integer(value: Variant) -> bool:
+	return _is_integer_number(value) and value >= 0
 
 static func _find_forbidden_key(value: Variant, path: String) -> String:
 	if value is Dictionary:
@@ -230,8 +285,19 @@ static func _safe_campaign_cache(campaign: Dictionary) -> Dictionary:
 		"relationships": _safe_relationships(campaign.get("relationships", {})),
 		"activeScene": _safe_scene(campaign.get("activeScene")),
 		"settings": _copy_fields(campaign.get("settings", {}), ["realism", "directorMode", "worldAutonomy", "timeGranularity"]),
+		"progress": _safe_progress(campaign.get("progress", {})),
 		"timeline": _safe_timeline(campaign.get("timeline", [])),
 		"dependencySummaries": _copy_array(campaign.get("dependencySummaries", []), ["id", "type", "title", "requestedFrom", "createdAt", "dueAt", "status", "resolvedAt"]),
+	}
+
+static func _safe_progress(value: Variant) -> Dictionary:
+	if not value is Dictionary:
+		return {}
+	return {
+		"status": (value as Dictionary).get("status"),
+		"completed": (value as Dictionary).get("completed"),
+		"total": (value as Dictionary).get("total"),
+		"objectives": _copy_array((value as Dictionary).get("objectives", []), ["id", "title", "description", "playerHint", "status"]),
 	}
 
 static func _safe_records(value: Variant) -> Dictionary:

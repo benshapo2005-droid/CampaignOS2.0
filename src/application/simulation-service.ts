@@ -105,7 +105,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
       initialConditions: { location: command.location, briefing: command.briefing },
     });
     await this.persistence.createCampaignBundle(owner.id, campaign, defaultHiddenGMState(campaign.scenarioPackId));
-    return projectForPlayer(campaign);
+    return projectForPlayer(campaign, pack);
   }
 
   async openCampaign(actor: AuthenticatedActor, campaignId: string): Promise<PlayerCampaignProjection> {
@@ -119,7 +119,10 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
         ? result.campaign
         : await this.requireCampaign(owner.id, campaignId);
     }
-    return projectForPlayer(campaign);
+    return projectForPlayer(
+      campaign,
+      getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion),
+    );
   }
 
   async prepareAction(actor: AuthenticatedActor, campaignId: string, actionId: string): Promise<ActionPreparation> {
@@ -139,24 +142,26 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const pack = getScenarioPack(current.scenarioPackId, current.scenarioPackVersion);
     const clientRequest = this.prepareClientCommit(command);
     const replayReceipt = findActionReplay(current, clientRequest);
-    if (replayReceipt) return this.commitResponse(current, replayReceipt, true);
+    if (replayReceipt) return this.commitResponse(current, pack, replayReceipt, true);
     const request = await this.prepareTrustedCommit(current, clientRequest);
     const result = commitAction(current, pack, request);
     if (!result.replayed) {
       const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
       if (!saved) {
         const latest = await this.requireCampaign(owner.id, command.campaignId);
-        const replay = commitAction(latest, pack, request);
+        const latestPack = getScenarioPack(latest.scenarioPackId, latest.scenarioPackVersion);
+        const replay = commitAction(latest, latestPack, request);
         if (!replay.replayed) throw new StateConflictError(latest.stateVersion);
-        return this.commitResponse(replay.campaign, replay.receipt, true);
+        return this.commitResponse(replay.campaign, latestPack, replay.receipt, true);
       }
     }
-    return this.commitResponse(result.campaign, result.receipt, result.replayed);
+    return this.commitResponse(result.campaign, pack, result.receipt, result.replayed);
   }
 
   async advanceTime(actor: AuthenticatedActor, command: AdvanceTimeCommand): Promise<CommitResponse> {
     const owner = await this.persistence.resolveOwner(actor);
     const current = await this.requireCampaign(owner.id, command.campaignId);
+    const pack = getScenarioPack(current.scenarioPackId, current.scenarioPackVersion);
     const result = this.scheduler.advance(current, command.minutes, command.idempotencyKey);
     if (!result.replayed && current.stateVersion !== command.expectedVersion) {
       throw new StateConflictError(current.stateVersion);
@@ -165,12 +170,13 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
       const saved = await this.persistence.saveCampaignBundle(owner.id, result.campaign, current.stateVersion);
       if (!saved) {
         const latest = await this.requireCampaign(owner.id, command.campaignId);
+        const latestPack = getScenarioPack(latest.scenarioPackId, latest.scenarioPackVersion);
         const replay = this.scheduler.advance(latest, command.minutes, command.idempotencyKey);
         if (!replay.replayed) throw new StateConflictError(latest.stateVersion);
-        return this.commitResponse(replay.campaign, replay.receipt, true);
+        return this.commitResponse(replay.campaign, latestPack, replay.receipt, true);
       }
     }
-    return this.commitResponse(result.campaign, result.receipt, result.replayed);
+    return this.commitResponse(result.campaign, pack, result.receipt, result.replayed);
   }
 
   async requestAI(actor: AuthenticatedActor, command: AICommand): Promise<AIProposal> {
@@ -182,7 +188,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
       : undefined;
     const role = pack.roles.find((candidate) => candidate.id === campaign.player.roleId);
     const selectedRecord = command.context?.selectedRecordId
-      ? resolvePlayerVisibleRecord(campaign, command.context.selectedRecordId)
+      ? resolvePlayerVisibleRecord(campaign, pack, command.context.selectedRecordId)
       : undefined;
     const recentEvents = command.role === "director"
       ? campaign.eventLog
@@ -224,11 +230,12 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   async exportPlayerCampaign(actor: AuthenticatedActor, campaignId: string) {
     const owner = await this.persistence.resolveOwner(actor);
     const campaign = await this.requireCampaign(owner.id, campaignId);
+    const pack = getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion);
     return JSON.stringify({
       format: "simulation-os-player-export",
       formatVersion: 1,
       exportedAt: new Date().toISOString(),
-      campaign: projectForPlayer(campaign),
+      campaign: projectForPlayer(campaign, pack),
     });
   }
 
@@ -237,7 +244,10 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     const campaign = importCampaign(serialized, { campaignId: newCampaignId(), availablePacks: scenarioPacks });
     campaign.title = `${campaign.title} (Imported)`;
     await this.persistence.createCampaignBundle(owner.id, campaign, defaultHiddenGMState(campaign.scenarioPackId));
-    return projectForPlayer(campaign);
+    return projectForPlayer(
+      campaign,
+      getScenarioPack(campaign.scenarioPackId, campaign.scenarioPackVersion),
+    );
   }
 
   private async requireCampaign(ownerId: string, campaignId: string) {
@@ -279,7 +289,12 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     return { ...command, payload: { ...payload, npcText: npcText.trim() } };
   }
 
-  private commitResponse(campaign: Parameters<typeof projectForPlayer>[0], receipt: ActionReceipt, replayed: boolean): CommitResponse {
+  private commitResponse(
+    campaign: Parameters<typeof projectForPlayer>[0],
+    pack: Parameters<typeof projectForPlayer>[1],
+    receipt: ActionReceipt,
+    replayed: boolean,
+  ): CommitResponse {
     const publicReceipt: Omit<ActionReceipt, "requestFingerprint"> = {
       idempotencyKey: receipt.idempotencyKey,
       actionId: receipt.actionId,
@@ -288,7 +303,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
       stateVersionAfter: receipt.stateVersionAfter,
       committedAt: receipt.committedAt,
     };
-    return { campaign: projectForPlayer(campaign), receipt: publicReceipt, replayed };
+    return { campaign: projectForPlayer(campaign, pack), receipt: publicReceipt, replayed };
   }
 
   private async fileHealth() {
@@ -301,8 +316,12 @@ function defaultHiddenGMState(scenarioPackId: string) {
   return { engineSchemaVersion: 1, scenarioPackId, npcMotives: {}, privateClocks: [], futurePlans: [] };
 }
 
-function resolvePlayerVisibleRecord(campaign: Parameters<typeof projectForPlayer>[0], selectedRecordId: string) {
-  const projection = projectForPlayer(campaign);
+function resolvePlayerVisibleRecord(
+  campaign: Parameters<typeof projectForPlayer>[0],
+  pack: Parameters<typeof projectForPlayer>[1],
+  selectedRecordId: string,
+) {
+  const projection = projectForPlayer(campaign, pack);
   const collections: unknown[][] = [
     ...Object.values(projection.records),
     projection.knowledge,

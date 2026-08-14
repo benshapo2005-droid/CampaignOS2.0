@@ -1,4 +1,5 @@
 import type { ScenarioPack } from "../scenario/types.ts";
+import { listActionDeclarations } from "../registries/actions.ts";
 import { isRegisteredModuleRenderer } from "../registries/modules.ts";
 import { actionMetadataRegistry } from "../registries/action-metadata.ts";
 import { actionValidatorRegistry } from "../registries/action-validators.ts";
@@ -28,6 +29,14 @@ const DOCUMENT_STATUSES = ["draft", "final", "submitted"] as const;
 const KNOWLEDGE_CLASSIFICATIONS = ["FACT", "REPORTED", "RUMOR", "INFERENCE", "RESTRICTED", "UNKNOWN"] as const;
 const DEPENDENCY_TYPES = ["information_request", "delegated_work", "review", "approval", "rsvp", "callback", "external_decision"] as const;
 const DEPENDENCY_STATUSES = ["pending", "resolved", "cancelled"] as const;
+const OBJECTIVE_PREDICATE_KINDS = ["record_status", "event_committed", "interaction_with", "dependency_status"] as const;
+const OBJECTIVE_RECORD_TYPES = ["task", "calendar", "matter", "document"] as const;
+const RECORD_STATUS_VALUES = {
+  task: TASK_STATUSES,
+  calendar: CALENDAR_STATUSES,
+  matter: MATTER_STATUSES,
+  document: DOCUMENT_STATUSES,
+} as const;
 const SCHEDULED_RULE_IDS = ["scenario.dependency_response"] as const;
 const RECORD_SEED_KINDS = new Set(["message", "task", "calendar", "person", "matter", "document"]);
 const MAX_TIMESTAMP_OFFSET_MINUTES = 144_000_000_000;
@@ -44,7 +53,8 @@ export function validateScenarioPackDeep(value: unknown): ValidationResult<Scena
   validateRoles(value.roles, issues);
   validateModules(value.modules, issues);
   validateActions(value.actions, issues);
-  validateSeed(value.seed, issues);
+  const seedNamespace = validateSeed(value.seed, issues);
+  validateObjectives(value.objectives, value, seedNamespace, issues);
   validateOptionalStringArray(value.relationshipDimensions, "relationshipDimensions", issues);
   for (const key of ["recordTypes", "authorityRules", "worldRules", "migrations"] as const) {
     if (value[key] !== undefined && requireArray(value[key], key, issues)) {
@@ -147,8 +157,9 @@ function validateActions(value: unknown, issues: ValidationIssue[]) {
   });
 }
 
-function validateSeed(value: unknown, issues: ValidationIssue[]) {
-  if (!requireRecord(value, "seed", issues)) return;
+function validateSeed(value: unknown, issues: ValidationIssue[]): Map<string, string> {
+  const namespace = new Map<string, string>();
+  if (!requireRecord(value, "seed", issues)) return namespace;
   if (value.clock !== undefined && requireRecord(value.clock, "seed.clock", issues)) {
     if (value.clock.ts !== undefined && !isIsoDate(value.clock.ts)) {
       issues.push(issue("seed.clock.ts", "invalid_datetime", "seed.clock.ts must be an ISO-8601 timestamp"));
@@ -158,7 +169,6 @@ function validateSeed(value: unknown, issues: ValidationIssue[]) {
     }
   }
 
-  const namespace = new Map<string, string>();
   validateSeedMessages(value.messages, namespace, issues);
   validateSeedTasks(value.tasks, namespace, issues);
   validateSeedCalendar(value.calendar, namespace, issues);
@@ -172,6 +182,150 @@ function validateSeed(value: unknown, issues: ValidationIssue[]) {
   validateSeedSceneProfiles(value.sceneProfiles, namespace, issues);
 
   validateSeedReferences(value, namespace, issues);
+  return namespace;
+}
+
+function validateObjectives(
+  value: unknown,
+  pack: Record<string, unknown>,
+  seedNamespace: Map<string, string>,
+  issues: ValidationIssue[],
+) {
+  if (value === undefined) return;
+  if (!requireArray(value, "objectives", issues)) return;
+  const ids = new Map<string, number>();
+  const orders = new Set<number>();
+
+  value.forEach((item, index) => {
+    const path = `objectives.${index}`;
+    if (!requireRecord(item, path, issues)) return;
+    if (validateId(item.id, `${path}.id`, issues)) {
+      if (ids.has(item.id)) issues.push(issue(`${path}.id`, "duplicate_id", `Duplicate objective id: ${item.id}`));
+      else ids.set(item.id, index);
+    }
+    for (const field of ["title", "description", "playerHint"] as const) {
+      requireString(item[field], `${path}.${field}`, issues);
+    }
+    if (!Number.isSafeInteger(item.order) || (item.order as number) < 0) {
+      issues.push(issue(`${path}.order`, "invalid_order", `${path}.order must be a nonnegative integer`));
+    } else if (orders.has(item.order as number)) {
+      issues.push(issue(`${path}.order`, "duplicate_order", `Duplicate objective order: ${item.order}`));
+    } else {
+      orders.add(item.order as number);
+    }
+    if (item.dependsOn !== undefined && requireArray(item.dependsOn, `${path}.dependsOn`, issues)) {
+      item.dependsOn.forEach((dependency, dependencyIndex) =>
+        requireString(dependency, `${path}.dependsOn.${dependencyIndex}`, issues));
+    }
+    if (requireArray(item.allOf, `${path}.allOf`, issues)) {
+      if (!item.allOf.length) issues.push(issue(`${path}.allOf`, "min_items", `${path}.allOf must contain at least one predicate`));
+      item.allOf.forEach((predicate, predicateIndex) =>
+        validateObjectivePredicate(predicate, `${path}.allOf.${predicateIndex}`, pack, seedNamespace, issues));
+    }
+  });
+
+  value.forEach((item, index) => {
+    if (!isRecord(item) || !Array.isArray(item.dependsOn)) return;
+    item.dependsOn.forEach((dependency, dependencyIndex) => {
+      if (typeof dependency !== "string" || !dependency.trim()) return;
+      const path = `objectives.${index}.dependsOn.${dependencyIndex}`;
+      if (dependency === item.id) issues.push(issue(path, "self_dependency", "An objective cannot depend on itself"));
+      else if (!ids.has(dependency)) issues.push(issue(path, "missing_objective", `Objective dependency is not declared: ${dependency}`));
+    });
+  });
+  validateObjectiveCycles(value, ids, issues);
+}
+
+function validateObjectivePredicate(
+  value: unknown,
+  path: string,
+  pack: Record<string, unknown>,
+  seedNamespace: Map<string, string>,
+  issues: ValidationIssue[],
+) {
+  if (!requireRecord(value, path, issues)) return;
+  if (!requireEnum(value.kind, OBJECTIVE_PREDICATE_KINDS, `${path}.kind`, issues)) {
+    if (typeof value.kind === "string") {
+      const last = issues.at(-1);
+      if (last?.path === `${path}.kind`) issues.pop();
+      issues.push(issue(`${path}.kind`, "unsupported_predicate", `Unsupported objective predicate: ${value.kind}`));
+    }
+    return;
+  }
+
+  switch (value.kind) {
+    case "record_status": {
+      rejectUndeclaredFields(value, ["kind", "recordType", "record", "status"], path, issues);
+      if (requireEnum(value.recordType, OBJECTIVE_RECORD_TYPES, `${path}.recordType`, issues)) {
+        requireEnum(value.status, RECORD_STATUS_VALUES[value.recordType], `${path}.status`, issues);
+        validateSeedReference(value.record, `${path}.record`, [value.recordType], seedNamespace, issues);
+      }
+      requireString(value.record, `${path}.record`, issues);
+      return;
+    }
+    case "event_committed":
+      rejectUndeclaredFields(value, ["kind", "actionId"], path, issues);
+      if (requireString(value.actionId, `${path}.actionId`, issues) && !isConsequentialAction(pack, value.actionId)) {
+        issues.push(issue(`${path}.actionId`, "invalid_action", `Action is not an installed consequential action: ${value.actionId}`));
+      }
+      return;
+    case "interaction_with":
+      rejectUndeclaredFields(value, ["kind", "person"], path, issues);
+      requireString(value.person, `${path}.person`, issues);
+      validateSeedReference(value.person, `${path}.person`, ["person"], seedNamespace, issues);
+      return;
+    case "dependency_status":
+      rejectUndeclaredFields(value, ["kind", "dependency", "status"], path, issues);
+      requireString(value.dependency, `${path}.dependency`, issues);
+      validateSeedReference(value.dependency, `${path}.dependency`, ["dependency"], seedNamespace, issues);
+      requireEnum(value.status, DEPENDENCY_STATUSES, `${path}.status`, issues);
+  }
+}
+
+function rejectUndeclaredFields(
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  path: string,
+  issues: ValidationIssue[],
+) {
+  for (const field of Object.keys(value)) {
+    if (!allowed.includes(field)) issues.push(issue(`${path}.${field}`, "undeclared_field", `Field is not declared for this predicate: ${field}`));
+  }
+}
+
+function isConsequentialAction(pack: Record<string, unknown>, actionId: string): boolean {
+  if (actionId === "core.advance_time") return true;
+  if (!Array.isArray(pack.actions)) return false;
+  const declaration = listActionDeclarations(pack as unknown as ScenarioPack)
+    .find((candidate) => candidate.id === actionId);
+  return Boolean(
+    declaration &&
+    actionMetadataRegistry.isRegistered(declaration.handler) &&
+    actionMetadataRegistry.resolve(declaration.handler).consequential,
+  );
+}
+
+function validateObjectiveCycles(value: unknown[], ids: Map<string, number>, issues: ValidationIssue[]) {
+  const state = new Map<string, "visiting" | "visited">();
+  const visit = (id: string): boolean => {
+    if (state.get(id) === "visiting") return true;
+    if (state.get(id) === "visited") return false;
+    state.set(id, "visiting");
+    const item = value[ids.get(id)!];
+    const dependencies = isRecord(item) && Array.isArray(item.dependsOn) ? item.dependsOn : [];
+    for (const dependency of dependencies) {
+      if (typeof dependency === "string" && ids.has(dependency) && visit(dependency)) return true;
+    }
+    state.set(id, "visited");
+    return false;
+  };
+  for (const id of ids.keys()) {
+    if (visit(id)) {
+      const index = ids.get(id)!;
+      issues.push(issue(`objectives.${index}.dependsOn`, "dependency_cycle", `Objective dependency graph contains a cycle involving ${id}`));
+      return;
+    }
+  }
 }
 
 function validateSeedMessages(value: unknown, namespace: Map<string, string>, issues: ValidationIssue[]) {

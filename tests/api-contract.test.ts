@@ -21,11 +21,12 @@ function campaignFixture() {
 function serviceFixture(packOrPacks: ScenarioPack | ScenarioPack[] = getScenarioPack("custom-sandbox")) {
   const campaign = campaignFixture();
   const packs = Array.isArray(packOrPacks) ? packOrPacks : [packOrPacks];
+  const campaignPack = getScenarioPack("custom-sandbox");
   return {
     async listCampaigns() { return { campaigns: [], packs, actor: { id: "owner@example.com", email: "owner@example.com", displayName: "Owner", source: "sites_header" as const, platformAccountId: null, identityEvidence: [{ kind: "verified_email" as const, value: "owner@example.com", source: "sites_header" as const }] }, capabilities: {} }; },
-    async openCampaign() { return projectForPlayer(campaign); },
-    async createCampaign() { return projectForPlayer(campaign); },
-    async importCampaign() { return projectForPlayer(campaign); },
+    async openCampaign() { return projectForPlayer(campaign, campaignPack); },
+    async createCampaign() { return projectForPlayer(campaign, campaignPack); },
+    async importCampaign() { return projectForPlayer(campaign, campaignPack); },
     async exportCampaign() { return "{}"; },
     async exportPlayerCampaign() { return "{}"; },
     async prepareAction() { throw new Error("not used"); },

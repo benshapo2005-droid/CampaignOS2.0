@@ -48,9 +48,11 @@ function campaignFixture() {
   return campaign;
 }
 
+const projectionPack = getScenarioPack("custom-sandbox");
+
 test("player projection excludes operational and developer internals", () => {
   const campaign = campaignFixture();
-  const projection = projectForPlayer(campaign) as unknown as Record<string, unknown>;
+  const projection = projectForPlayer(campaign, projectionPack) as unknown as Record<string, unknown>;
 
   assert.equal("scheduledEvents" in projection, false);
   assert.equal("actionReceipts" in projection, false);
@@ -65,7 +67,7 @@ test("player projection excludes operational and developer internals", () => {
 
 test("player projection is detached from authoritative state", () => {
   const campaign = campaignFixture();
-  const projection = projectForPlayer(campaign);
+  const projection = projectForPlayer(campaign, projectionPack);
   projection.records.messages[0]!.subject = "Mutated in the browser";
 
   assert.equal(campaign.records.messages[0]!.subject, "Initial operating brief");

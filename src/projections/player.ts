@@ -1,4 +1,6 @@
 import type { CampaignState } from "../kernel/types.ts";
+import { evaluateObjectiveProgress } from "../kernel/objectives.ts";
+import type { ScenarioPack } from "../scenario/types.ts";
 import type { PlayerCampaignProjection } from "./types.ts";
 
 export function timelineProjection(campaign: CampaignState) {
@@ -8,7 +10,7 @@ export function timelineProjection(campaign: CampaignState) {
     .map((event) => structuredClone(event));
 }
 
-export function projectForPlayer(campaign: CampaignState): PlayerCampaignProjection {
+export function projectForPlayer(campaign: CampaignState, pack: ScenarioPack): PlayerCampaignProjection {
   return {
     engineSchemaVersion: campaign.engineSchemaVersion,
     campaignId: campaign.campaignId,
@@ -26,6 +28,7 @@ export function projectForPlayer(campaign: CampaignState): PlayerCampaignProject
     relationships: structuredClone(campaign.relationships),
     activeScene: structuredClone(campaign.activeScene),
     settings: structuredClone(campaign.settings),
+    progress: evaluateObjectiveProgress(campaign, pack),
     timeline: timelineProjection(campaign),
     dependencySummaries: campaign.dependencies.map(
       ({ id, type, title, requestedFrom, createdAt, dueAt, status, resolvedAt }) => ({
