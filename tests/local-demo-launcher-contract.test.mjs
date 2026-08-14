@@ -56,6 +56,75 @@ function commandThrough(source, startMarker, endMarker, label) {
   return source.slice(start, end);
 }
 
+function powerShellCode(source) {
+  let code = "";
+  let quote = null;
+  let comment = false;
+
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index];
+    if (comment) {
+      if (character === "\n") {
+        comment = false;
+        code += character;
+      } else {
+        code += " ";
+      }
+      continue;
+    }
+
+    if (quote) {
+      if (quote === '"' && character === "`") {
+        code += " ";
+        if (index + 1 < source.length) {
+          index += 1;
+          code += source[index] === "\n" ? "\n" : " ";
+        }
+        continue;
+      }
+      if (character === quote) {
+        if (quote === "'" && source[index + 1] === "'") {
+          code += "  ";
+          index += 1;
+          continue;
+        }
+        quote = null;
+      }
+      code += character === "\n" ? "\n" : " ";
+      continue;
+    }
+
+    if (character === "#") {
+      comment = true;
+      code += " ";
+    } else if (character === '"' || character === "'") {
+      quote = character;
+      code += " ";
+    } else {
+      code += character;
+    }
+  }
+
+  return code;
+}
+
+function commandTokens(source, names) {
+  const alternatives = names
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .sort((left, right) => right.length - left.length)
+    .join("|");
+  return [...powerShellCode(source).matchAll(new RegExp(`(?<![\\w-])(?:${alternatives})(?![\\w-])`, "gi"))]
+    .map((match) => match[0].toLowerCase());
+}
+
+function callOperators(source) {
+  return powerShellCode(source).match(/(?<![>&])&(?![>&])/g) ?? [];
+}
+
+function redirectionOperators(source) {
+  return powerShellCode(source).match(/(?:\d+)?>{1,2}(?:&\d+)?/g) ?? [];
+}
+
 function analyzeLauncher(launcher) {
   const port = powerShellFunction(launcher, "Test-LoopbackPortOccupied").body;
   const health = powerShellFunction(launcher, "Wait-ForBackendHealth").body;
@@ -91,8 +160,8 @@ function analyzeLauncher(launcher) {
   const healthCall = main.indexOf("Wait-ForBackendHealth -BackendProcess $backend");
   const godotStart = main.indexOf("$godot = Start-Process");
   assert.ok(backendStart >= 0 && backendStart < healthCall && healthCall < godotStart);
-  const starts = launcher.match(/^[ \t]*\$\w+\s*=\s*Start-Process[^\r\n]*/gm) ?? [];
-  assert.equal(starts.length, 2);
+  assert.deepEqual(commandTokens(launcher, ["Start-Process", "start", "saps"]), ["start-process", "start-process"]);
+  assert.equal(callOperators(launcher).length, 1);
   const backendCommand = commandThrough(main, "$backend = Start-Process", "Wait-ForBackendHealth", "backend start");
   assert.match(backendCommand, /-FilePath \$nodeCommand\.Source/);
   assert.match(backendCommand, /-ArgumentList "--experimental-strip-types", "tools\/local-demo\/cli\.ts"/);
@@ -162,6 +231,13 @@ function analyzeBuilder(builder) {
     'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"',
   ]);
   assert.doesNotMatch(builder, /Test-Path -LiteralPath \$(?:destination|demoExecutable|demoPack)/);
+  assert.deepEqual(commandTokens(builder, ["Copy-Item", "copy", "cp", "cpi"]), ["copy-item"]);
+  assert.deepEqual(commandTokens(builder, ["Remove-Item", "del", "erase", "rd", "ri", "rm", "rmdir"]), ["remove-item"]);
+  assert.deepEqual(commandTokens(builder, ["Add-Content", "Clear-Content", "Move-Item", "Out-File", "Rename-Item", "Set-Content", "Tee-Object", "ac", "clc", "mi", "move", "mv", "ren", "rni", "sc"]), []);
+  assert.deepEqual(commandTokens(builder, ["New-Item", "ni"]), ["new-item", "new-item"]);
+  assert.equal(callOperators(builder).length, 3);
+  assert.deepEqual(redirectionOperators(builder), ["2>&1"]);
+  assert.doesNotMatch(powerShellCode(builder), /::\s*(?:Copy|Delete|Move|Write(?:AllBytes|AllLines|AllText|Bytes|Line|Text)?)\s*\(/i);
 }
 
 function changed(source, before, after) {
@@ -187,6 +263,9 @@ const launcherMutants = [
   ["missing backend arguments", '-ArgumentList "--experimental-strip-types", "tools/local-demo/cli.ts"', '-ArgumentList "tools/local-demo/cli.ts"'],
   ["visible backend", "-WindowStyle Hidden", "-WindowStyle Normal"],
   ["extra process start", "exit $exitCode", '$extra = Start-Process -FilePath "cmd.exe"\nexit $exitCode'],
+  ["unassigned extra process start", "exit $exitCode", 'Start-Process -FilePath "calc.exe"\nexit $exitCode'],
+  ["process-start alias", "exit $exitCode", 'saps -FilePath "calc.exe"\nexit $exitCode'],
+  ["quoted process command", "exit $exitCode", '& "Start-Process" -FilePath "calc.exe"\nexit $exitCode'],
   ["name-based cleanup", "Stop-Process -Id $backend.Id -Force", 'Stop-Process -Name "node" -Force'],
   ["pipeline cleanup", "Stop-Process -Id $backend.Id -Force", 'Get-Process node | Stop-Process -Force'],
   ["wrong exit assignment", "$exitCode = $godot.ExitCode", "$exitCode = 0"],
@@ -205,10 +284,15 @@ test("builder writer-boundary contract passes", () => analyzeBuilder(builder));
 
 const builderMutants = [
   ["direct main copy", 'Write-Host "Local demo bundle created', 'Copy-Item -LiteralPath $ownerGuide -Destination $artifactDirectory\nWrite-Host "Local demo bundle created'],
+  ["copy alias writer", 'Write-Host "Local demo bundle created', 'cp $ownerGuide $artifactDirectory\nWrite-Host "Local demo bundle created'],
+  ["quoted copy command", 'Write-Host "Local demo bundle created', '& "cp" $ownerGuide $artifactDirectory\nWrite-Host "Local demo bundle created'],
+  ["alternate file writer", 'Write-Host "Local demo bundle created', 'Set-Content -LiteralPath (Join-Path $artifactDirectory "shadow.txt") -Value "shadow"\nWrite-Host "Local demo bundle created'],
+  ["redirection writer", 'Write-Host "Local demo bundle created', '"shadow" > (Join-Path $artifactDirectory "shadow.txt")\nWrite-Host "Local demo bundle created'],
   ["second copy helper writer", "Copy-Item -LiteralPath $Source -Destination $destination", 'Copy-Item -LiteralPath $Source -Destination $destination\n    Copy-Item -LiteralPath $Source -Destination $destination'],
   ["copy before absence proof", "Assert-BundleEntryAbsent -BundleDir $validatedBundleDir -FileName $FileName\n    $destination", "Copy-Item -LiteralPath $Source -Destination $destination\n    Assert-BundleEntryAbsent -BundleDir $validatedBundleDir -FileName $FileName\n    $destination"],
   ["recursive removal", "Remove-Item -LiteralPath $entry.FullName -Force", "Remove-Item -LiteralPath $entry.FullName -Force -Recurse"],
   ["wildcard removal", "Remove-Item -LiteralPath $entry.FullName -Force", 'Remove-Item -Path "$BundleDir\\*" -Force'],
+  ["removal alias", 'Write-Host "Local demo bundle created', 'rm (Join-Path $artifactDirectory "SimulationOSLocalDemo.exe")\nWrite-Host "Local demo bundle created'],
   ["missing export absence guard", 'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"\n& $GodotPath --headless --path', "& $GodotPath --headless --path"],
   ["interposed export statement", 'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"\n& $GodotPath --headless --path', 'Assert-BundleEntryAbsent -BundleDir $resolvedArtifactDirectory -FileName "SimulationOSLocalDemo.pck"\nWrite-Host unsafe\n& $GodotPath --headless --path'],
 ];
