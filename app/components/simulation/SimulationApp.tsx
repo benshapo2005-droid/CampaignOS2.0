@@ -4,11 +4,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AIProposal, AIRole } from "../../../src/ai/types";
 import type { CampaignSummary, Capabilities, DeveloperSnapshot, PlayerCampaignProjection, PreparedAction } from "../../../src/client/types";
 import { useSimulationController } from "../../../src/client/useSimulationController";
+import {
+  creationScenarioPacks,
+  findScenarioPack,
+  scenarioPackKey,
+  type ClientScenarioPack,
+} from "../../../src/client/scenario-catalog";
 import { ENGINE_SCHEMA_VERSION } from "../../../src/kernel/types";
 import { isRegisteredModuleRenderer, type ModuleRendererId } from "../../../src/registries/modules";
 import { getPreparationDescriptor } from "../../../src/registries/preparation";
 import { getActionDeclaration } from "../../../src/registries/actions";
-import { getScenarioPack, scenarioPacks } from "../../../src/scenario/registry";
 import type { ScenarioAction, ScenarioModule, ScenarioPack } from "../../../src/scenario/types";
 import { DeveloperMode } from "./developer/DeveloperMode";
 import { LiveScene } from "./scenes/LiveScene";
@@ -31,29 +36,41 @@ type WizardState = {
   briefing: string;
 };
 
-const DEFAULT_WIZARD: WizardState = {
-  packId: scenarioPacks[0]?.id ?? "",
-  roleId: scenarioPacks[0]?.roles[0]?.id ?? "",
-  displayName: "",
-  pronouns: "",
-  startAt: "",
-  realism: "strict",
-  directorMode: "active",
-  worldAutonomy: "contextual",
-  timeGranularity: "workday",
-  location: "",
-  briefing: "",
-};
+function defaultWizard(scenarioPacks: ClientScenarioPack[]): WizardState {
+  return {
+    packId: scenarioPacks[0]?.id ?? "",
+    roleId: scenarioPacks[0]?.roles[0]?.id ?? "",
+    displayName: "",
+    pronouns: "",
+    startAt: "",
+    realism: "strict",
+    directorMode: "active",
+    worldAutonomy: "contextual",
+    timeGranularity: "workday",
+    location: "",
+    briefing: "",
+  };
+}
 
 const WIZARD_STEPS = ["Scenario", "Role", "Identity", "World settings", "Initial conditions", "Review"];
 
-export function SimulationApp({ initialDisplayName }: { initialDisplayName: string }) {
+export function SimulationApp({
+  initialDisplayName,
+  scenarioPacks,
+}: {
+  initialDisplayName: string;
+  scenarioPacks: ClientScenarioPack[];
+}) {
   const controller = useSimulationController();
   const { campaigns, campaign, capabilities, developerSnapshot, loading, saving, notice, status, refreshIndex, clearNotice } = controller;
+  const creationPacks = useMemo(() => creationScenarioPacks(scenarioPacks), [scenarioPacks]);
   const [screen, setScreen] = useState<Screen>("start");
   const [activeModuleId, setActiveModuleId] = useState("home");
   const [wizardStep, setWizardStep] = useState(0);
-  const [wizard, setWizard] = useState<WizardState>({ ...DEFAULT_WIZARD, displayName: initialDisplayName });
+  const [wizard, setWizard] = useState<WizardState>(() => ({
+    ...defaultWizard(creationPacks),
+    displayName: initialDisplayName,
+  }));
   const [prepared, setPrepared] = useState<PreparedAction | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [openActionText, setOpenActionText] = useState("");
@@ -81,8 +98,10 @@ export function SimulationApp({ initialDisplayName }: { initialDisplayName: stri
   }, [notice, clearNotice]);
 
   const activePack = useMemo(
-    () => (campaign ? getScenarioPack(campaign.scenarioPackId) : getScenarioPack(wizard.packId)),
-    [campaign, wizard.packId],
+    () => campaign
+      ? findScenarioPack(scenarioPacks, campaign.scenarioPackId, campaign.scenarioPackVersion)
+      : findScenarioPack(scenarioPacks, wizard.packId),
+    [campaign, scenarioPacks, wizard.packId],
   );
   const activeModule = campaign?.navigation.find((module) => module.id === activeModuleId) ?? campaign?.navigation[0];
 
@@ -110,9 +129,9 @@ export function SimulationApp({ initialDisplayName }: { initialDisplayName: stri
   }
 
   function beginWizard(packId?: string) {
-    const pack = getScenarioPack(packId ?? scenarioPacks[0].id);
+    const pack = findScenarioPack(creationPacks, packId ?? creationPacks[0]!.id);
     setWizard({
-      ...DEFAULT_WIZARD,
+      ...defaultWizard(creationPacks),
       packId: pack.id,
       roleId: pack.roles[0]?.id ?? "",
       displayName: initialDisplayName,
@@ -127,7 +146,7 @@ export function SimulationApp({ initialDisplayName }: { initialDisplayName: stri
   }
 
   function choosePack(packId: string) {
-    const pack = getScenarioPack(packId);
+    const pack = findScenarioPack(creationPacks, packId);
     updateWizard({
       packId,
       roleId: pack.roles[0]?.id ?? "",
@@ -293,6 +312,8 @@ export function SimulationApp({ initialDisplayName }: { initialDisplayName: stri
       {!loading && screen === "start" ? (
         <StartScreen
           campaigns={campaigns}
+          scenarioPacks={scenarioPacks}
+          creationPackCount={creationPacks.length}
           onContinue={(id) => void loadCampaign(id)}
           onNew={() => beginWizard()}
           onLibrary={() => setScreen("library")}
@@ -306,6 +327,7 @@ export function SimulationApp({ initialDisplayName }: { initialDisplayName: stri
         <Wizard
           step={wizardStep}
           value={wizard}
+          scenarioPacks={creationPacks}
           onChange={updateWizard}
           onChoosePack={choosePack}
           onStep={setWizardStep}
@@ -316,7 +338,7 @@ export function SimulationApp({ initialDisplayName }: { initialDisplayName: stri
       ) : null}
 
       {!loading && screen === "library" ? (
-        <ScenarioLibrary onBack={() => setScreen("start")} onChoose={beginWizard} />
+        <ScenarioLibrary scenarioPacks={creationPacks} onBack={() => setScreen("start")} onChoose={beginWizard} />
       ) : null}
 
       {!loading && screen === "settings" ? (
@@ -334,6 +356,7 @@ export function SimulationApp({ initialDisplayName }: { initialDisplayName: stri
         <DeveloperWelcome
           campaigns={campaigns}
           capabilities={capabilities}
+          scenarioPackCount={scenarioPacks.length}
           onBack={() => setScreen("start")}
           onOpen={(id) => void openDeveloperMode(id)}
           onImport={() => importInput.current?.click()}
@@ -438,6 +461,8 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
 
 function StartScreen({
   campaigns,
+  scenarioPacks,
+  creationPackCount,
   onContinue,
   onNew,
   onLibrary,
@@ -446,6 +471,8 @@ function StartScreen({
   onImport,
 }: {
   campaigns: CampaignSummary[];
+  scenarioPacks: ClientScenarioPack[];
+  creationPackCount: number;
   onContinue: (id: string) => void;
   onNew: () => void;
   onLibrary: () => void;
@@ -474,7 +501,7 @@ function StartScreen({
           <span className="card-kicker">CREATE</span><strong>New Simulation</strong><small>Choose a world, role, and starting conditions</small>
         </button>
         <button className="start-card" onClick={onLibrary}>
-          <span className="card-kicker">EXPLORE</span><strong>Scenario Library</strong><small>{scenarioPacks.length} installed Scenario Packs</small>
+          <span className="card-kicker">EXPLORE</span><strong>Scenario Library</strong><small>{creationPackCount} installed Scenario Packs</small>
         </button>
         <button className="start-card" onClick={onSettings}>
           <span className="card-kicker">PREFERENCES</span><strong>Settings</strong><small>Display density and interface behavior</small>
@@ -486,7 +513,7 @@ function StartScreen({
           <div className="campaign-list">
             {campaigns.slice(0, 4).map((item) => (
               <button key={item.id} onClick={() => onContinue(item.id)}>
-                <span><strong>{item.title}</strong><small>{getScenarioPack(item.scenarioPackId).name}</small></span>
+                <span><strong>{item.title}</strong><small>{findScenarioPack(scenarioPacks, item.scenarioPackId, item.scenarioPackVersion).name}</small></span>
                 <span className="campaign-version">v{item.stateVersion}</span>
               </button>
             ))}
@@ -504,6 +531,7 @@ function StartScreen({
 function Wizard({
   step,
   value,
+  scenarioPacks,
   onChange,
   onChoosePack,
   onStep,
@@ -513,6 +541,7 @@ function Wizard({
 }: {
   step: number;
   value: WizardState;
+  scenarioPacks: ClientScenarioPack[];
   onChange: (patch: Partial<WizardState>) => void;
   onChoosePack: (id: string) => void;
   onStep: (step: number) => void;
@@ -520,7 +549,7 @@ function Wizard({
   onNext: () => void;
   saving: boolean;
 }) {
-  const pack = getScenarioPack(value.packId);
+  const pack = findScenarioPack(scenarioPacks, value.packId);
   const role = pack.roles.find((candidate) => candidate.id === value.roleId) ?? pack.roles[0];
   const canContinue =
     step === 0 ? Boolean(value.packId) : step === 1 ? Boolean(value.roleId) : step === 2 ? Boolean(value.displayName.trim()) : true;
@@ -538,7 +567,7 @@ function Wizard({
           {step === 0 ? (
             <div className="pack-grid">
               {scenarioPacks.map((candidate) => (
-                <button key={candidate.id} className={candidate.id === value.packId ? "selected" : ""} onClick={() => onChoosePack(candidate.id)}>
+                <button key={scenarioPackKey(candidate)} className={candidate.id === value.packId ? "selected" : ""} onClick={() => onChoosePack(candidate.id)}>
                   <ScenarioMonogram pack={candidate} /><span><strong>{candidate.name}</strong><small>{familyLabel(candidate.family)}</small><p>{packDescription(candidate)}</p></span>
                 </button>
               ))}
@@ -574,9 +603,9 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
   return <div><span>{label}</span><strong>{value}</strong></div>;
 }
 
-function ScenarioLibrary({ onBack, onChoose }: { onBack: () => void; onChoose: (id: string) => void }) {
+function ScenarioLibrary({ scenarioPacks, onBack, onChoose }: { scenarioPacks: ClientScenarioPack[]; onBack: () => void; onChoose: (id: string) => void }) {
   return (
-    <main className="library-screen"><header className="simple-header"><BrandMark compact /><button onClick={onBack}>Back to start</button></header><section className="library-intro"><span className="eyebrow">SCENARIO LIBRARY</span><h1>One engine, different worlds.</h1><p>Each pack supplies terminology, roles, modules, actions, authority, and seed conditions. The kernel remains unchanged.</p></section><section className="library-grid">{scenarioPacks.map((pack) => <article key={pack.id}><ScenarioMonogram pack={pack} /><span className="pack-version">PACK {pack.version}</span><h2>{pack.name}</h2><p>{packDescription(pack)}</p><dl><div><dt>Family</dt><dd>{familyLabel(pack.family)}</dd></div><div><dt>Role</dt><dd>{pack.roles[0]?.title}</dd></div><div><dt>Modules</dt><dd>{pack.modules.length}</dd></div></dl><div className="module-preview">{pack.modules.slice(0, 6).map((module) => <span key={module.id}>{module.label}</span>)}</div><button className="primary-button" onClick={() => onChoose(pack.id)}>Start this scenario</button></article>)}</section></main>
+    <main className="library-screen"><header className="simple-header"><BrandMark compact /><button onClick={onBack}>Back to start</button></header><section className="library-intro"><span className="eyebrow">SCENARIO LIBRARY</span><h1>One engine, different worlds.</h1><p>Each pack supplies terminology, roles, modules, actions, authority, and seed conditions. The kernel remains unchanged.</p></section><section className="library-grid">{scenarioPacks.map((pack) => <article key={scenarioPackKey(pack)}><ScenarioMonogram pack={pack} /><span className="pack-version">PACK {pack.version}</span><h2>{pack.name}</h2><p>{packDescription(pack)}</p><dl><div><dt>Family</dt><dd>{familyLabel(pack.family)}</dd></div><div><dt>Role</dt><dd>{pack.roles[0]?.title}</dd></div><div><dt>Modules</dt><dd>{pack.modules.length}</dd></div></dl><div className="module-preview">{pack.modules.slice(0, 6).map((module) => <span key={module.id}>{module.label}</span>)}</div><button className="primary-button" onClick={() => onChoose(pack.id)}>Start this scenario</button></article>)}</section></main>
   );
 }
 
@@ -765,8 +794,8 @@ function ProposalCard({ proposal }: { proposal: AIProposal }) {
   return <article className="proposal-card"><span className="proposal-badge">PROPOSAL ONLY</span><h3>{String(proposal.output.headline ?? proposal.output.title ?? humanize(proposal.role))}</h3><p>{String(proposal.output.rationale ?? proposal.output.body ?? "Structured proposal ready for review.")}</p><small>{proposal.provider} · {proposal.modelRole}</small></article>;
 }
 
-function DeveloperWelcome({ campaigns, capabilities, onBack, onOpen, onImport }: { campaigns: CampaignSummary[]; capabilities: Capabilities; onBack: () => void; onOpen: (id: string) => void; onImport: () => void }) {
-  return <main className="developer-screen"><header className="simple-header dark"><BrandMark compact /><button onClick={onBack}>Back to start</button></header><section className="developer-intro"><span className="eyebrow">SEPARATE SYSTEM SURFACE</span><h1>Developer Mode</h1><p>Inspect engine capabilities and open a campaign’s authoritative diagnostics. This surface is intentionally separate from play.</p></section><div className="developer-overview"><section><span>ENGINE SCHEMA</span><strong>{ENGINE_SCHEMA_VERSION}</strong><small>Migration registry active</small></section><section><span>SCENARIO PACKS</span><strong>{scenarioPacks.length}</strong><small>Versioned data manifests</small></section><section><span>SAVED CAMPAIGNS</span><strong>{campaigns.length}</strong><small>D1 persistence</small></section><section><span>AI AUTHORITY</span><strong>Draft</strong><small>Proposal only</small></section></div><section className="developer-card"><div className="section-heading"><div><span className="eyebrow">CAMPAIGN DIAGNOSTICS</span><h2>Choose authoritative state</h2></div><button onClick={onImport}>Import campaign</button></div>{campaigns.length ? campaigns.map((item) => <button className="developer-campaign" key={item.id} onClick={() => onOpen(item.id)}><span><strong>{item.title}</strong><small>{item.scenarioPackId} · pack {item.scenarioPackVersion}</small></span><span>state {item.stateVersion} →</span></button>) : <EmptyState title="No campaign state yet" body="Create or import a campaign to inspect events, queues, receipts, and migrations." />}</section><section className="developer-card"><PanelHeader label="RUNTIME CAPABILITIES" title="Active adapters and known limits" /><CapabilityGrid capabilities={capabilities} /></section></main>;
+function DeveloperWelcome({ campaigns, capabilities, scenarioPackCount, onBack, onOpen, onImport }: { campaigns: CampaignSummary[]; capabilities: Capabilities; scenarioPackCount: number; onBack: () => void; onOpen: (id: string) => void; onImport: () => void }) {
+  return <main className="developer-screen"><header className="simple-header dark"><BrandMark compact /><button onClick={onBack}>Back to start</button></header><section className="developer-intro"><span className="eyebrow">SEPARATE SYSTEM SURFACE</span><h1>Developer Mode</h1><p>Inspect engine capabilities and open a campaign’s authoritative diagnostics. This surface is intentionally separate from play.</p></section><div className="developer-overview"><section><span>ENGINE SCHEMA</span><strong>{ENGINE_SCHEMA_VERSION}</strong><small>Migration registry active</small></section><section><span>SCENARIO PACKS</span><strong>{scenarioPackCount}</strong><small>Versioned data manifests</small></section><section><span>SAVED CAMPAIGNS</span><strong>{campaigns.length}</strong><small>D1 persistence</small></section><section><span>AI AUTHORITY</span><strong>Draft</strong><small>Proposal only</small></section></div><section className="developer-card"><div className="section-heading"><div><span className="eyebrow">CAMPAIGN DIAGNOSTICS</span><h2>Choose authoritative state</h2></div><button onClick={onImport}>Import campaign</button></div>{campaigns.length ? campaigns.map((item) => <button className="developer-campaign" key={item.id} onClick={() => onOpen(item.id)}><span><strong>{item.title}</strong><small>{item.scenarioPackId} · pack {item.scenarioPackVersion}</small></span><span>state {item.stateVersion} →</span></button>) : <EmptyState title="No campaign state yet" body="Create or import a campaign to inspect events, queues, receipts, migrations." />}</section><section className="developer-card"><PanelHeader label="RUNTIME CAPABILITIES" title="Active adapters and known limits" /><CapabilityGrid capabilities={capabilities} /></section></main>;
 }
 
 function CapabilityGrid({ capabilities }: { capabilities: Capabilities }) {

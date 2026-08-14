@@ -13,8 +13,12 @@ var failures: int = 0
 
 func _initialize() -> void:
 	_test_campaign_list_fixture()
+	_test_versioned_pack_catalog_preserves_exact_reopen_and_default_creation()
 	_test_pack_catalog_rejects_hidden_config()
 	_test_player_projection_fixture()
+	_test_objective_progress_fixture_is_strictly_cached()
+	_test_malformed_or_unknown_progress_is_rejected()
+	_test_server_only_projection_fields_never_enter_cache()
 	_test_hidden_state_is_rejected()
 	_test_unknown_campaign_field_is_rejected()
 	_test_nested_authoritative_field_is_rejected()
@@ -35,7 +39,7 @@ func _initialize() -> void:
 	_test_local_demo_session_is_memory_only_and_expiring()
 	_test_local_demo_button_tracks_explicit_configuration()
 	if failures == 0:
-		print("Godot native tests passed: 22")
+		print("Godot native tests passed: 26")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -56,6 +60,26 @@ func _test_campaign_list_fixture() -> void:
 		var actions: Array = navy.get("actions", [])
 		_expect(actions.any(func(action: Variant) -> bool: return action is Dictionary and (action as Dictionary).get("id") == "start_call" and (action as Dictionary).get("kind") == "scene"), "Navy JAG scene action is discoverable")
 
+func _test_versioned_pack_catalog_preserves_exact_reopen_and_default_creation() -> void:
+	var fixture: Dictionary = _fixture("campaign-list-success.json")
+	var raw_packs: Array = (fixture.get("data", {}) as Dictionary).get("packs", [])
+	var newer: Dictionary = (raw_packs[3] as Dictionary).duplicate(true)
+	newer["version"] = "0.2.0"
+	newer["isDefault"] = false
+	raw_packs.push_front(newer)
+	var decoded: Dictionary = DtoDecoder.decode_campaign_list(fixture)
+	_expect(decoded.get("ok") == true, "coexisting pack versions decode with default metadata")
+	if decoded.get("ok") != true:
+		return
+	var state := SimulationState.new()
+	state.install_bootstrap((decoded.get("data", {}) as Dictionary).get("packs", []))
+	state.install_campaign({"scenarioPackId": "custom-sandbox", "scenarioPackVersion": "0.2.0"})
+	_expect(state.packs.size() == 5, "native state retains the full version catalog")
+	_expect(state.active_pack().get("version") == "0.2.0", "native exact reopen resolves a non-default installed version")
+	var creation_packs: Array = state.creation_packs()
+	_expect(creation_packs.size() == 4, "native creation catalog exposes only configured defaults")
+	_expect(creation_packs.all(func(pack: Variant) -> bool: return pack is Dictionary and (pack as Dictionary).get("isDefault") == true), "native creation candidates cannot select non-default versions")
+
 func _test_pack_catalog_rejects_hidden_config() -> void:
 	var fixture: Dictionary = _fixture("campaign-list-success.json")
 	var packs: Array = (fixture.get("data", {}) as Dictionary).get("packs", [])
@@ -64,12 +88,69 @@ func _test_pack_catalog_rejects_hidden_config() -> void:
 	_expect(decoded.get("ok") == false, "native pack catalog rejects hidden AI configuration")
 	_expect(decoded.get("code") == "UNSAFE_DTO", "hidden pack configuration uses the unsafe DTO code")
 
+	var malformed_fixture: Dictionary = _fixture("campaign-list-success.json")
+	var malformed_packs: Array = (malformed_fixture.get("data", {}) as Dictionary).get("packs", [])
+	(malformed_packs[0] as Dictionary)["isDefault"] = "true"
+	var malformed: Dictionary = DtoDecoder.decode_campaign_list(malformed_fixture)
+	_expect(malformed.get("ok") == false and malformed.get("code") == "MALFORMED_RESPONSE", "native pack default metadata must be boolean")
+
 func _test_player_projection_fixture() -> void:
 	var decoded: Dictionary = DtoDecoder.decode_campaign(_fixture("campaign-open-success.json"))
 	_expect(decoded.get("ok") == true, "player projection fixture decodes")
 	var campaign: Dictionary = (decoded.get("data", {}) as Dictionary).get("campaign", {})
 	_expect(campaign.get("campaignId") == "cmp-navy-jag", "player projection preserves campaign identity")
 	_expect(campaign.get("stateVersion") == 3, "player projection preserves authoritative version")
+	var progress: Dictionary = campaign.get("progress", {})
+	_expect(progress.get("status") == "complete" and progress.get("completed") == 0 and progress.get("total") == 0 and (progress.get("objectives", []) as Array).is_empty(), "packs without objectives cache empty complete progress")
+
+func _test_objective_progress_fixture_is_strictly_cached() -> void:
+	var decoded: Dictionary = DtoDecoder.decode_campaign(_fixture("objective-progress-success.json"))
+	_expect(decoded.get("ok") == true, "objective progress fixture decodes")
+	var progress: Dictionary = ((decoded.get("data", {}) as Dictionary).get("campaign", {}) as Dictionary).get("progress", {})
+	_expect(progress.get("status") == "in_progress", "progress status is cached")
+	_expect(progress.get("completed") == 1 and progress.get("total") == 2, "progress counts are cached")
+	var objectives: Array = progress.get("objectives", [])
+	_expect(objectives.size() == 2, "safe objective summaries are cached")
+	if objectives.size() == 2:
+		_expect((objectives[0] as Dictionary).keys().all(func(field: Variant) -> bool: return field in ["id", "title", "description", "playerHint", "status"]), "objective cache contains only explicit safe fields")
+
+func _test_malformed_or_unknown_progress_is_rejected() -> void:
+	var unknown_fixture: Dictionary = _fixture("objective-progress-success.json")
+	var unknown_progress: Dictionary = ((unknown_fixture.get("data", {}) as Dictionary).get("campaign", {}) as Dictionary).get("progress", {})
+	(unknown_progress.get("objectives", [])[0] as Dictionary)["allOf"] = [{"kind": "event_committed", "actionId": "hidden"}]
+	var unknown_decoded: Dictionary = DtoDecoder.decode_campaign(unknown_fixture)
+	_expect(unknown_decoded.get("ok") == false and unknown_decoded.get("code") == "UNSAFE_DTO", "unknown nested objective fields fail closed")
+
+	var malformed_fixture: Dictionary = _fixture("objective-progress-success.json")
+	var malformed_progress: Dictionary = ((malformed_fixture.get("data", {}) as Dictionary).get("campaign", {}) as Dictionary).get("progress", {})
+	malformed_progress["completed"] = 3
+	var malformed_decoded: Dictionary = DtoDecoder.decode_campaign(malformed_fixture)
+	_expect(malformed_decoded.get("ok") == false and malformed_decoded.get("code") == "MALFORMED_RESPONSE", "inconsistent progress counts fail closed")
+
+func _test_server_only_projection_fields_never_enter_cache() -> void:
+	var server_fields := {
+		"sceneProfiles": [{"responses": ["Future response must stay server-side."]}],
+		"scheduledEvents": [{"payload": {"body": "Future payload must stay server-side."}}],
+		"actionReceipts": [{"requestFingerprint": "server-only-fingerprint"}],
+	}
+	for field: String in server_fields:
+		var fixture: Dictionary = _fixture("campaign-open-success.json")
+		var campaign: Dictionary = (fixture.get("data", {}) as Dictionary).get("campaign", {})
+		campaign[field] = server_fields[field]
+		var decoded: Dictionary = DtoDecoder.decode_campaign(fixture)
+		_expect(decoded.get("ok") == false and decoded.get("code") == "UNSAFE_DTO", "%s is rejected before caching" % field)
+
+	var restricted_fixture: Dictionary = _fixture("campaign-open-success.json")
+	var restricted_campaign: Dictionary = (restricted_fixture.get("data", {}) as Dictionary).get("campaign", {})
+	var knowledge: Array = restricted_campaign.get("knowledge", [])
+	knowledge.append({
+		"id": "knowledge-restricted",
+		"classification": "RESTRICTED",
+		"statement": "Restricted knowledge must stay server-side.",
+		"provenance": "server-only",
+	})
+	var restricted_decoded: Dictionary = DtoDecoder.decode_campaign(restricted_fixture)
+	_expect(restricted_decoded.get("ok") == false and restricted_decoded.get("code") == "UNSAFE_DTO", "restricted knowledge is rejected before caching")
 
 func _test_hidden_state_is_rejected() -> void:
 	var fixture: Dictionary = _fixture("campaign-open-success.json")

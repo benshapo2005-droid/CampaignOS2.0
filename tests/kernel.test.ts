@@ -244,3 +244,22 @@ test("campaign export and import round trip preserves versioned authoritative st
   assert.equal(restored.stateVersion, original.stateVersion);
   assert.deepEqual(restored.eventLog, original.eventLog);
 });
+
+test("campaign import selects an installed pack by its exact version", () => {
+  const navyJag010 = structuredClone(getScenarioPack("navy-jag-career", "0.1.0"));
+  const navyJag020 = { ...structuredClone(navyJag010), version: "0.2.0" };
+  const original = createCampaign({
+    campaignId: "cmp-versioned-import",
+    pack: navyJag020,
+    roleId: "junior-jag",
+    identity,
+  });
+
+  const restored = importCampaign(exportCampaign(original), {
+    campaignId: "cmp-versioned-import-restored",
+    availablePacks: [navyJag010, navyJag020],
+  });
+
+  assert.equal(restored.scenarioPackId, "navy-jag-career");
+  assert.equal(restored.scenarioPackVersion, "0.2.0");
+});

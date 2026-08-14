@@ -6,6 +6,7 @@ import type {
   MigrationRecord,
   ScheduledEvent,
 } from "../kernel/types.ts";
+import type { PlayerObjectiveProgress } from "../kernel/objectives.ts";
 
 export type PlayerCampaignProjection = Pick<
   CampaignState,
@@ -24,6 +25,7 @@ export type PlayerCampaignProjection = Pick<
   | "activeScene"
   | "settings"
 > & {
+  progress: PlayerObjectiveProgress;
   timeline: CanonicalEvent[];
   dependencySummaries: Array<
     Pick<

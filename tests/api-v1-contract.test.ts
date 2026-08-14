@@ -4,7 +4,12 @@ import test from "node:test";
 import { createV1SimulationRouteHandlers } from "../src/application/simulation-http-handler.ts";
 import type { AuthenticatedActor } from "../src/adapters/authentication.ts";
 import { createCampaign, projectForPlayer } from "../src/kernel/index.ts";
-import { getScenarioPack, scenarioPacks } from "../src/scenario/registry.ts";
+import {
+  getScenarioPack,
+  scenarioPackDefaultVersions,
+  scenarioPacks,
+} from "../src/scenario/registry.ts";
+import type { ScenarioPack, ScenarioPackDefaultVersions } from "../src/scenario/types.ts";
 
 const actor: AuthenticatedActor = {
   id: "owner@example.com",
@@ -15,19 +20,23 @@ const actor: AuthenticatedActor = {
   identityEvidence: [{ kind: "verified_email", value: "owner@example.com", source: "sites_header" }],
 };
 
-function serviceFixture() {
+function serviceFixture(
+  packCatalog: ScenarioPack[] = scenarioPacks,
+  defaultVersions: ScenarioPackDefaultVersions = scenarioPackDefaultVersions,
+) {
+  const pack = getScenarioPack("navy-jag-career", "0.1.0");
   const campaign = createCampaign({
     campaignId: "cmp-v1",
-    pack: getScenarioPack("navy-jag-career", "0.1.0"),
+    pack,
     roleId: "junior-jag",
     identity: { displayName: "Alex Morgan" },
     startAt: "2030-01-01T09:00:00.000Z",
   });
   return {
-    async listCampaigns() { return { campaigns: [], packs: scenarioPacks, actor, capabilities: {} }; },
-    async openCampaign() { return projectForPlayer(campaign); },
-    async createCampaign() { return projectForPlayer(campaign); },
-    async importCampaign() { return projectForPlayer(campaign); },
+    async listCampaigns() { return { campaigns: [], packs: packCatalog, defaultVersions, actor, capabilities: {} }; },
+    async openCampaign() { return projectForPlayer(campaign, pack); },
+    async createCampaign() { return projectForPlayer(campaign, pack); },
+    async importCampaign() { return projectForPlayer(campaign, pack); },
     async exportCampaign() { return JSON.stringify({ format: "simulation-os-owner-backup" }); },
     async exportPlayerCampaign() { return JSON.stringify({ format: "simulation-os-player-export" }); },
     async prepareAction() {
@@ -61,6 +70,10 @@ test("v1 GET returns a versioned success envelope with a request id", async () =
   assert.equal(body.apiVersion, "1");
   assert.equal(body.requestId, "req-1");
   assert.ok((body.data as Record<string, unknown>).campaign);
+  assert.deepEqual(
+    ((body.data as { campaign: { progress: unknown } }).campaign).progress,
+    { status: "complete", completed: 0, total: 0, objectives: [] },
+  );
   assert.equal("error" in body, false);
 });
 
@@ -77,6 +90,7 @@ test("v1 bootstrap exposes all packs through a client-safe action catalog", asyn
     "custom-sandbox",
   ]);
   const navy = body.data.packs[0]!;
+  assert.equal(navy.isDefault, true);
   const actions = navy.actions as Array<Record<string, unknown>>;
   assert.ok(actions.some((action) => action.id === "start_call" && action.kind === "scene"));
   assert.ok(actions.some((action) => action.id === "core.request_dependency" && action.kind === "dependency"));
@@ -90,6 +104,26 @@ test("v1 bootstrap exposes all packs through a client-safe action catalog", asyn
   assert.deepEqual(documentDraft.requiredFields, ["title", "body"]);
   assert.deepEqual(documentDraft.clientWritableFields, ["title", "body", "kind", "reviewer"]);
   assert.equal(documentDraft.explicitConfirmation, true);
+});
+
+test("v1 bootstrap retains coexisting versions and marks only the configured creation default", async () => {
+  const defaultPack = structuredClone(getScenarioPack("custom-sandbox", "0.1.0"));
+  const newerPack = { ...structuredClone(defaultPack), version: "0.2.0" };
+  const handlers = createV1SimulationRouteHandlers(
+    serviceFixture([newerPack, defaultPack], { "custom-sandbox": "0.1.0" }),
+    async () => actor,
+    () => "req-versioned-packs",
+  );
+
+  const response = await handlers.GET(new Request("https://simulation.test/api/v1/simulation"));
+  const body = await response.json() as {
+    data: { packs: Array<{ id: string; version: string; isDefault: boolean }> };
+  };
+
+  assert.deepEqual(body.data.packs.map(({ id, version, isDefault }) => ({ id, version, isDefault })), [
+    { id: "custom-sandbox", version: "0.2.0", isDefault: false },
+    { id: "custom-sandbox", version: "0.1.0", isDefault: true },
+  ]);
 });
 
 test("v1 errors fail closed in a stable error envelope", async () => {

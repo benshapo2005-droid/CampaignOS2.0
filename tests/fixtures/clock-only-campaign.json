@@ -1,0 +1,43 @@
+{
+  "engineSchemaVersion": 1,
+  "campaignId": "cmp-clock-only",
+  "title": "Clock-only fixture",
+  "scenarioPackId": "custom-sandbox",
+  "scenarioPackVersion": "0.1.0",
+  "stateVersion": 0,
+  "clock": { "ts": "2031-06-01T10:15:00.000Z", "timezone": "Scenario local time", "location": "Override room", "mode": "WORKDAY", "lastEvaluationAt": "2031-06-01T10:15:00.000Z" },
+  "player": { "displayName": "Alex Morgan", "pronouns": "they/them", "roleId": "player", "roleTitle": "Player", "organization": "Custom Sandbox" },
+  "navigation": [
+    { "id": "home", "label": "Home", "renderer": "home" },
+    { "id": "people", "label": "People", "renderer": "people" },
+    { "id": "calendar", "label": "Time", "renderer": "calendar" },
+    { "id": "world", "label": "World", "renderer": "world" },
+    { "id": "timeline", "label": "Timeline", "renderer": "timeline" },
+    { "id": "director", "label": "Director", "renderer": "director" }
+  ],
+  "records": {
+    "messages": [{ "id": "message-06423f75", "direction": "received", "from": "Supervisor", "to": "Alex Morgan", "subject": "Initial operating brief", "body": "Override brief", "ts": "2031-06-01T10:15:00.000Z", "immutable": true, "status": "received" }],
+    "tasks": [{ "id": "task-cf81166e", "title": "Review the initial operating brief", "owner": "Alex Morgan", "source": "message-06423f75", "dueAt": "2031-06-01T13:15:00.000Z", "status": "open", "blocker": null }],
+    "calendar": [{ "id": "calendar-73c70983", "title": "Role orientation", "startAt": "2031-06-01T11:15:00.000Z", "endAt": "2031-06-01T11:45:00.000Z", "location": "Override room", "status": "scheduled" }],
+    "people": [
+      { "id": "person-d107df33", "name": "Supervisor", "role": "Direct supervisor", "organization": "Custom Sandbox", "lastInteractionAt": null, "relationshipEvidence": ["No direct interaction recorded yet."] },
+      { "id": "person-466e4d48", "name": "Primary counterpart", "role": "External counterpart", "organization": "External organization", "lastInteractionAt": null, "relationshipEvidence": ["Known through the initial operating record."] }
+    ],
+    "matters": [{ "id": "matter-9ea5fa25", "title": "Initial workspace", "type": "custom", "status": "active", "summary": "The first active body of work supplied by the Scenario Pack seed state.", "linkedIds": ["message-06423f75", "task-cf81166e", "calendar-73c70983", "person-d107df33"] }],
+    "documents": [{ "id": "document-7f4966f7", "title": "Operating brief", "kind": "reference", "status": "final", "version": 1, "body": "Authority, current context, known commitments, and open work are maintained as structured records.", "provenance": "Scenario Pack seed", "createdAt": "2031-06-01T10:15:00.000Z" }],
+    "interactions": []
+  },
+  "knowledge": [{ "id": "knowledge-30d25771", "classification": "REPORTED", "statement": "The initial operating brief reflects the information currently available to the player.", "provenance": "message-06423f75" }],
+  "relationships": {
+    "person-d107df33": { "evidence": ["No direct interaction recorded yet."] },
+    "person-466e4d48": { "evidence": ["Known through the initial operating record."] }
+  },
+  "dependencies": [],
+  "scheduledEvents": [],
+  "eventLog": [{ "id": "evt-e5e1f7cd", "ts": "2031-06-01T10:15:00.000Z", "type": "campaign.created", "actor": "Alex Morgan", "source": "new_simulation_wizard", "affectedIds": ["cmp-clock-only"], "payload": { "scenarioPackId": "custom-sandbox", "roleId": "player" }, "visibility": "player", "causationId": null, "correlationId": "evt-e5e1f7cd", "stateVersionBefore": 0, "stateVersionAfter": 0 }],
+  "actionReceipts": [],
+  "activeScene": null,
+  "settings": { "realism": "strict", "directorMode": "active", "worldAutonomy": "contextual", "timeGranularity": "workday" },
+  "migrations": [],
+  "validationFailures": []
+}

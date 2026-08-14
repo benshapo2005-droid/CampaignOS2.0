@@ -44,6 +44,17 @@ test("campaign validator rejects a malformed nested received record", () => {
   assert.ok(result.issues.some((issue) => issue.path === "records.messages.0.immutable"));
 });
 
+test("campaign validator rejects an empty import-stable seed identity scope", () => {
+  const invalid = structuredClone(campaignFixture()) as unknown as Record<string, unknown>;
+  invalid.seedIdScope = " ";
+
+  const result = validateCampaignState(invalid);
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.ok(result.issues.some((issue) => issue.path === "seedIdScope" && issue.code === "invalid_string"));
+});
+
 test("Scenario Pack validator reports invalid action and renderer declarations", () => {
   const pack = structuredClone(getScenarioPack("custom-sandbox"));
   pack.actions[0] = { ...pack.actions[0]!, id: "Invalid Action", requiredFields: [""] };

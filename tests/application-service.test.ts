@@ -10,7 +10,7 @@ import { commitAction, createCampaign } from "../src/kernel/index.ts";
 import type { CampaignState } from "../src/kernel/types.ts";
 import { addMinutes } from "../src/kernel/util.ts";
 import { fingerprint } from "../src/kernel/util.ts";
-import { getScenarioPack } from "../src/scenario/registry.ts";
+import { getScenarioPack, ScenarioPackVersionUnavailableError } from "../src/scenario/registry.ts";
 import type { AIProposal, AIRequest } from "../src/ai/types.ts";
 
 const actor: AuthenticatedActor = {
@@ -95,6 +95,46 @@ test("opening a campaign performs due catch-up then returns only a player projec
   assert.equal(store.saveAttempts, 1);
 });
 
+test("repeated opens do not commit state for a due unregistered scheduled rule", async () => {
+  const campaign = campaignFixture();
+  campaign.dependencies.push({
+    id: "dependency-deferred-scenario",
+    type: "information_request",
+    title: "Deferred scenario response",
+    requestedFrom: "person-scenario",
+    createdAt: campaign.clock.ts,
+    dueAt: campaign.clock.ts,
+    status: "pending",
+    resolvedAt: null,
+    sourceEventId: campaign.eventLog[0]!.id,
+  });
+  campaign.scheduledEvents.push({
+    id: "scheduled-deferred-scenario",
+    dueAt: campaign.clock.ts,
+    ruleId: "scenario.unregistered",
+    causeEventId: campaign.eventLog[0]!.id,
+    status: "pending",
+    payload: { dependencyId: "dependency-deferred-scenario" },
+    fingerprint: "deferred-scenario-fingerprint",
+  });
+  const initialEventCount = campaign.eventLog.length;
+  const initialReceiptCount = campaign.actionReceipts.length;
+  const store = new MemoryPersistence(campaign);
+  const application = service(store);
+
+  const first = await application.openCampaign(actor, campaign.campaignId);
+  const second = await application.openCampaign(actor, campaign.campaignId);
+
+  assert.equal(first.stateVersion, campaign.stateVersion);
+  assert.equal(second.stateVersion, campaign.stateVersion);
+  assert.equal(store.campaign.stateVersion, campaign.stateVersion);
+  assert.equal(store.campaign.eventLog.length, initialEventCount);
+  assert.equal(store.campaign.actionReceipts.length, initialReceiptCount);
+  assert.equal(store.campaign.scheduledEvents[0]?.status, "pending");
+  assert.equal(store.campaign.dependencies[0]?.status, "pending");
+  assert.equal(store.saveAttempts, 0);
+});
+
 test("application operations resolve a stable owner before accessing campaign storage", async () => {
   const store = new MemoryPersistence(campaignFixture());
   store.resolvedOwnerId = "owner-stable-1";
@@ -146,6 +186,40 @@ test("preparation fails closed when the campaign pack version is not installed",
   );
 });
 
+test("every player projection operation fails closed when the campaign's exact pack version is unavailable", async () => {
+  const campaign = campaignFixture();
+  campaign.scenarioPackVersion = "99.0.0";
+  const application = service(new MemoryPersistence(campaign));
+  const operations: Array<[string, () => Promise<unknown>]> = [
+    ["open", () => application.openCampaign(actor, campaign.campaignId)],
+    ["export", () => application.exportPlayerCampaign(actor, campaign.campaignId)],
+    ["commit", () => application.commit(actor, {
+      campaignId: campaign.campaignId,
+      actionId: "send_message",
+      expectedVersion: campaign.stateVersion,
+      idempotencyKey: "missing-pack-commit",
+      confirmed: true,
+      payload: { subject: "Subject", body: "Body" },
+    })],
+    ["advance", () => application.advanceTime(actor, {
+      campaignId: campaign.campaignId,
+      expectedVersion: campaign.stateVersion,
+      minutes: 30,
+      idempotencyKey: "missing-pack-advance",
+    })],
+  ];
+
+  for (const [operation, invoke] of operations) {
+    await assert.rejects(
+      invoke,
+      (error: unknown) =>
+        error instanceof ScenarioPackVersionUnavailableError &&
+        /navy-jag-career@99\.0\.0/.test(error.message),
+      `${operation} must resolve the exact installed pack before projecting`,
+    );
+  }
+});
+
 test("player export contains only the role-safe campaign projection", async () => {
   const store = new MemoryPersistence(campaignFixture());
 
@@ -156,6 +230,7 @@ test("player export contains only the role-safe campaign projection", async () =
   assert.equal(exported.format, "simulation-os-player-export");
   assert.equal(exported.formatVersion, 1);
   assert.equal(campaign.campaignId, "cmp-application");
+  assert.deepEqual(campaign.progress, { status: "complete", completed: 0, total: 0, objectives: [] });
   assert.equal("scheduledEvents" in campaign, false);
   assert.equal("eventLog" in campaign, false);
   assert.equal("actionReceipts" in campaign, false);

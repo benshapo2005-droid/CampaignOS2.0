@@ -64,6 +64,24 @@ File metadata transitions through pending, available, failed, and deleted states
 
 D1 health uses a read query and R2 health uses `head` on an opaque absent key. Request paths never create schema or write sentinel objects. Developer Mode receives adapter name, active/degraded/unavailable level, sanitized status, check time, and known limitations, never resource names, exception details, credentials, or hidden state.
 
+## ADR-017: Scenario Pack identity is an exact ID-and-version contract
+
+The installed Scenario Pack registry permits multiple versions of one pack to coexist, rejects duplicate ID-and-version identities, and validates that every installed pack ID has exactly one installed explicit default with no defaults for unknown IDs. Opening, importing, projecting, and executing a campaign resolves the exact stored `scenarioPackId` and `scenarioPackVersion`; an unavailable version fails closed and is never silently upgraded, downgraded, or migrated. New campaign creation uses the registry's validated pack-ID-to-default-version metadata rather than array order or semantic-version inference. Client catalogs retain all installed versions for exact reopen, mark the validated default, and expose only default entries on creation surfaces.
+
+This foundation PR keeps Navy JAG Career `0.1.0` as its creation default, alongside the `0.1.0` defaults for Congressional Office, Diplomatic Crisis, and Custom Sandbox. Navy JAG `0.2` content and any default-version switch belong to the later content PR after this foundation is accepted.
+
+## ADR-018: Rich Scenario Pack behavior is declarative and server-only
+
+An optional typed rich seed may declare records, knowledge, relationships, dependencies, scheduled consequences, and scene profiles. Creation validates the complete cross-reference graph, then hydrates deterministic campaign-scoped IDs, minute-offset timestamps, and resolved links. Packs without rich content retain the existing generic fallback seed byte for byte.
+
+Objectives are finite `allOf` declarations evaluated by the server against authoritative state. The supported predicates are `record_status`, `event_committed`, `interaction_with`, and `dependency_status`; dependencies determine `locked`, `active`, and `completed` status. Player projections contain only the derived progress summary and safe objective text, never predicates, dependency edges, or seed keys.
+
+Scheduled execution uses a finite rule dispatch table. Only registered rule IDs may execute, and scheduled payloads, fingerprints, receipts, and future consequences remain authoritative. Deterministic scene profiles are selected from the exact pack and committed transcript history on the server. Future profile lines stay outside native and legacy catalogs, player DTOs, and Godot caches until a selected line becomes ordinary committed player-visible dialogue.
+
+## Foundation PR boundary
+
+The local demo remains reset-on-exit and memory-backed, and the React/Vinext interface remains frozen as a behavioral reference. This PR adds no Navy JAG `0.2` content, owner-alpha task or matter actions, persistence, AI-provider integration, deployment, live-resource access, signing, or distribution. The immutable `baseline/sites-v3-d4770f0` tag and its historical 148-path evidence remain unchanged.
+
 ## Phase boundaries preserved after 2.2
 
 - Phase 2.3 adds causal eligibility and trusted dependency outcome resolvers through the registries established here. It does not replace persistence or bypass the canonical event log.

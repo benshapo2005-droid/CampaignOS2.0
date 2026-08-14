@@ -2,6 +2,7 @@ import { migrateCampaign } from "../migrations/registry.ts";
 import type { ScenarioPack } from "../scenario/types.ts";
 import { ENGINE_SCHEMA_VERSION, type CampaignState } from "./types.ts";
 import { assertValidCampaign } from "../schemas/campaign.ts";
+import { hasRichScenarioSeed } from "./seed.ts";
 
 type ExportBundle = {
   format: "simulation-os-campaign";
@@ -33,12 +34,17 @@ export function importCampaign(
   const migrated = assertValidCampaign(
     migrateCampaign(raw as unknown as Record<string, unknown>, ENGINE_SCHEMA_VERSION),
   );
-  const pack = options.availablePacks.find((candidate) => candidate.id === migrated.scenarioPackId);
-  if (!pack) throw new Error(`Scenario Pack ${migrated.scenarioPackId} is not installed`);
-  if (migrated.scenarioPackVersion !== pack.version) {
+  const pack = options.availablePacks.find(
+    (candidate) =>
+      candidate.id === migrated.scenarioPackId && candidate.version === migrated.scenarioPackVersion,
+  );
+  if (!pack) {
     throw new Error(
-      `Campaign requires Scenario Pack ${migrated.scenarioPackId} ${migrated.scenarioPackVersion}; installed version is ${pack.version}`,
+      `Campaign requires Scenario Pack version that is not installed: ${migrated.scenarioPackId}@${migrated.scenarioPackVersion}`,
     );
+  }
+  if (migrated.seedIdScope === undefined && hasRichScenarioSeed(pack.seed)) {
+    migrated.seedIdScope = migrated.campaignId;
   }
   migrated.campaignId = options.campaignId;
   return migrated;

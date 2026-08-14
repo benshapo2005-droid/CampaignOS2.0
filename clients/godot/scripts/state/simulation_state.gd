@@ -27,6 +27,13 @@ func active_pack() -> Dictionary:
 			return (candidate as Dictionary).duplicate(true)
 	return {}
 
+func creation_packs() -> Array:
+	var result: Array = []
+	for candidate: Variant in packs:
+		if candidate is Dictionary and (candidate as Dictionary).get("isDefault") == true:
+			result.append((candidate as Dictionary).duplicate(true))
+	return result
+
 func actions_for_kind(kind: String) -> Array:
 	var result: Array = []
 	for candidate: Variant in active_pack().get("actions", []):
