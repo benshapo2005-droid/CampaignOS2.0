@@ -58,3 +58,10 @@ export type ScenarioPack = {
   theme?: Record<string, unknown>;
   migrations?: Array<Record<string, unknown>>;
 };
+
+export type ScenarioPackDefaultVersions = Readonly<Record<string, string>>;
+
+export type ScenarioPackRegistry = {
+  scenarioPacks: ScenarioPack[];
+  getScenarioPack(id: string, version?: string): ScenarioPack;
+};
