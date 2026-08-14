@@ -56,6 +56,7 @@ export function createCampaign(input: CreateCampaignInput): CampaignState {
   return {
     engineSchemaVersion: ENGINE_SCHEMA_VERSION,
     campaignId: input.campaignId,
+    ...(richSeed ? { seedIdScope: input.campaignId } : {}),
     title: input.title ?? `${input.pack.name}: ${input.identity.displayName}`,
     scenarioPackId: input.pack.id,
     scenarioPackVersion: input.pack.version,

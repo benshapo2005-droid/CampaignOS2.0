@@ -5,7 +5,13 @@ import type { PersistenceAdapter } from "../src/adapters/persistence.ts";
 import { CatchUpClockSchedulerAdapter } from "../src/adapters/clock-scheduler.ts";
 import { DefaultSimulationApplicationService } from "../src/application/simulation-service.ts";
 import type { AIProposal, AIRequest } from "../src/ai/types.ts";
-import { advanceAndCatchUp, commitAction, createCampaign } from "../src/kernel/index.ts";
+import {
+  advanceAndCatchUp,
+  commitAction,
+  createCampaign,
+  exportCampaign,
+  importCampaign,
+} from "../src/kernel/index.ts";
 import type { CampaignState, ScheduledEvent } from "../src/kernel/types.ts";
 import { createScenarioPackRegistry, getScenarioPack } from "../src/scenario/registry.ts";
 import type { ScenarioPack } from "../src/scenario/types.ts";
@@ -334,6 +340,73 @@ test("scene profiles use exact-pack ordered responses before one exhausted fallb
     false,
   );
   assert.equal(aiCalls, 1);
+});
+
+test("current and legacy rich imports retain configured dialogue without exposing seed identity", async () => {
+  const pack = richPack();
+  const original = createCampaign({
+    campaignId: "cmp-profile-exported",
+    pack,
+    roleId: "player",
+    identity: { displayName: "Alex Morgan" },
+    startAt: "2031-06-01T10:00:00.000Z",
+  });
+  const currentSerialized = exportCampaign(original);
+  const reexportedCurrent = exportCampaign(importCampaign(currentSerialized, {
+    campaignId: "cmp-profile-imported-intermediate",
+    availablePacks: [pack],
+  }));
+  const legacyBundle = JSON.parse(currentSerialized) as { campaign: { seedIdScope?: string } };
+  delete legacyBundle.campaign.seedIdScope;
+  const variants = [
+    ["current", reexportedCurrent],
+    ["legacy", JSON.stringify(legacyBundle)],
+  ] as const;
+  let aiCalls = 0;
+
+  for (const [kind, serialized] of variants) {
+    const imported = importCampaign(serialized, {
+      campaignId: `cmp-profile-imported-${kind}`,
+      availablePacks: [pack],
+    });
+    const started = commitAction(imported, pack, {
+      actionId: "start_scene",
+      expectedVersion: 0,
+      idempotencyKey: `start-imported-profile-scene-${kind}`,
+      confirmed: true,
+      payload: { participant: "Chief Rivera", purpose: "Imported records review" },
+    }).campaign;
+    const application = new DefaultSimulationApplicationService({
+      persistence: new MemoryPersistence(started),
+      scheduler: new CatchUpClockSchedulerAdapter(),
+      scenarioPackRegistry: createScenarioPackRegistry([pack], { [pack.id]: pack.version }),
+      aiOrchestrator: async (request): Promise<AIProposal> => {
+        aiCalls += 1;
+        return {
+          role: request.role,
+          authority: "proposal_only",
+          provider: "test",
+          modelRole: "scene-model",
+          output: { npcText: "Import fallback must not run." },
+          contextSummary: { fieldsShared: Object.keys(request.context), hiddenStateIncluded: false },
+        };
+      },
+    });
+
+    const committed = await application.commit(actor, {
+      campaignId: imported.campaignId,
+      actionId: "core.scene_turn",
+      expectedVersion: 1,
+      idempotencyKey: `imported-profile-turn-${kind}`,
+      confirmed: false,
+      payload: { playerText: "What survived the import?" },
+    });
+
+    assert.equal(imported.campaignId, `cmp-profile-imported-${kind}`);
+    assert.equal(committed.campaign.activeScene?.transcript[1]?.text, "First authoritative response.", kind);
+    assert.equal("seedIdScope" in committed.campaign, false, kind);
+  }
+  assert.equal(aiCalls, 0);
 });
 
 test("a seeded person without a scene profile uses one existing AI fallback", async () => {

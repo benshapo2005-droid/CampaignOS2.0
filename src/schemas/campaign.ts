@@ -21,6 +21,7 @@ export function validateCampaignState(value: unknown): ValidationResult<Campaign
   validateClock(value.clock, issues);
   requireNumber(value.engineSchemaVersion, "engineSchemaVersion", issues);
   requireString(value.campaignId, "campaignId", issues);
+  if (value.seedIdScope !== undefined) requireString(value.seedIdScope, "seedIdScope", issues);
   requireString(value.title, "title", issues);
   requireString(value.scenarioPackId, "scenarioPackId", issues);
   requireString(value.scenarioPackVersion, "scenarioPackVersion", issues);

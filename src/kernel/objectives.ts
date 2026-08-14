@@ -70,6 +70,7 @@ function requireExactPack(campaign: CampaignState, pack: ScenarioPack) {
 }
 
 function predicateSatisfied(campaign: CampaignState, predicate: ScenarioObjectivePredicate): boolean {
+  const seedIdScope = campaign.seedIdScope ?? campaign.campaignId;
   switch (predicate.kind) {
     case "record_status": {
       const collection = {
@@ -78,13 +79,13 @@ function predicateSatisfied(campaign: CampaignState, predicate: ScenarioObjectiv
         matter: campaign.records.matters,
         document: campaign.records.documents,
       }[predicate.recordType];
-      const recordId = makeId(predicate.recordType, campaign.campaignId, predicate.record);
+      const recordId = makeId(predicate.recordType, seedIdScope, predicate.record);
       return collection.some((record) => record.id === recordId && record.status === predicate.status);
     }
     case "event_committed":
       return campaign.eventLog.some((event) => event.source === predicate.actionId);
     case "interaction_with": {
-      const personId = makeId("person", campaign.campaignId, predicate.person);
+      const personId = makeId("person", seedIdScope, predicate.person);
       const person = campaign.records.people.find((candidate) => candidate.id === personId);
       if (!person) return false;
       return person.lastInteractionAt !== null || campaign.records.interactions.some(
@@ -92,7 +93,7 @@ function predicateSatisfied(campaign: CampaignState, predicate: ScenarioObjectiv
       );
     }
     case "dependency_status": {
-      const dependencyId = makeId("dependency", campaign.campaignId, predicate.dependency);
+      const dependencyId = makeId("dependency", seedIdScope, predicate.dependency);
       return campaign.dependencies.some(
         (dependency) => dependency.id === dependencyId && dependency.status === predicate.status,
       );

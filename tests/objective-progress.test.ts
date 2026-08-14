@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { commitAction, createCampaign, projectForPlayer } from "../src/kernel/index.ts";
+import {
+  commitAction,
+  createCampaign,
+  exportCampaign,
+  importCampaign,
+  projectForPlayer,
+} from "../src/kernel/index.ts";
 import { getScenarioPack } from "../src/scenario/registry.ts";
 import type { ScenarioPack } from "../src/scenario/types.ts";
 
@@ -145,6 +151,36 @@ test("seeded lastInteractionAt satisfies interaction_with without trusting clien
   });
 
   assert.equal(projectForPlayer(campaign, pack).progress.objectives[1]!.status, "completed");
+});
+
+test("imported rich campaigns retain objective progress derived from seeded records", () => {
+  const pack = objectivePack();
+  const campaign = campaignFixture(pack);
+  campaign.records.tasks[0]!.status = "completed";
+  campaign.records.calendar[0]!.status = "cancelled";
+  campaign.records.matters[0]!.status = "closed";
+  campaign.records.documents[0]!.status = "submitted";
+  campaign.records.people[0]!.lastInteractionAt = campaign.clock.ts;
+  campaign.dependencies[0]!.status = "resolved";
+  campaign.dependencies[0]!.resolvedAt = campaign.clock.ts;
+  campaign.eventLog.push({
+    id: "evt-imported-objective-start",
+    ts: campaign.clock.ts,
+    type: "scene.started",
+    actor: campaign.player.displayName,
+    source: "start_scene",
+    affectedIds: [], payload: {}, visibility: "player", causationId: null,
+    correlationId: "evt-imported-objective-start", stateVersionBefore: 0, stateVersionAfter: 1,
+  });
+  const imported = importCampaign(exportCampaign(campaign), {
+    campaignId: "cmp-objective-progress-imported",
+    availablePacks: [pack],
+  });
+
+  assert.deepEqual(
+    projectForPlayer(imported, pack).progress.objectives.map((objective) => objective.status),
+    ["completed", "completed", "completed"],
+  );
 });
 
 test("player projection exposes only safe objective summaries and no objective rules", () => {

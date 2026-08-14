@@ -334,7 +334,7 @@ function selectSceneProfileResponse(
   const seededPersonId = campaign.activeScene?.participantIds[0];
   if (!seededPersonId) return null;
   const profile = pack.seed.sceneProfiles?.find(
-    (candidate) => makeId("person", campaign.campaignId, candidate.person) === seededPersonId,
+    (candidate) => makeId("person", campaign.seedIdScope ?? campaign.campaignId, candidate.person) === seededPersonId,
   );
   if (!profile) return null;
   const committedNpcTurns = campaign.activeScene?.transcript.filter((turn) => turn.speaker === "npc").length ?? 0;

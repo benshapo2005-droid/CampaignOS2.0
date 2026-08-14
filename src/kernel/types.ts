@@ -163,6 +163,7 @@ export type MigrationRecord = {
 export type CampaignState = {
   engineSchemaVersion: number;
   campaignId: string;
+  seedIdScope?: string;
   title: string;
   scenarioPackId: string;
   scenarioPackVersion: string;
