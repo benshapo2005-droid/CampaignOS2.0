@@ -33,11 +33,13 @@ export function importCampaign(
   const migrated = assertValidCampaign(
     migrateCampaign(raw as unknown as Record<string, unknown>, ENGINE_SCHEMA_VERSION),
   );
-  const pack = options.availablePacks.find((candidate) => candidate.id === migrated.scenarioPackId);
-  if (!pack) throw new Error(`Scenario Pack ${migrated.scenarioPackId} is not installed`);
-  if (migrated.scenarioPackVersion !== pack.version) {
+  const pack = options.availablePacks.find(
+    (candidate) =>
+      candidate.id === migrated.scenarioPackId && candidate.version === migrated.scenarioPackVersion,
+  );
+  if (!pack) {
     throw new Error(
-      `Campaign requires Scenario Pack ${migrated.scenarioPackId} ${migrated.scenarioPackVersion}; installed version is ${pack.version}`,
+      `Campaign requires Scenario Pack version that is not installed: ${migrated.scenarioPackId}@${migrated.scenarioPackVersion}`,
     );
   }
   migrated.campaignId = options.campaignId;
