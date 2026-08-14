@@ -58,6 +58,8 @@ Validation issues and the latest authoritative version are included on applicabl
 
 Consequential commits and clock advances carry `campaignId`, `expectedVersion`, and `idempotencyKey`. Exact retries replay their receipt; new work based on a stale version fails with `STATE_CONFLICT` and requires refresh and renewed confirmation. Campaign operations that resolve a scenario pack require the exact stored pack ID and version.
 
+Native pack catalogs expose safe metadata and action descriptors only. Player campaign responses expose server-derived objective progress summaries, but omit objective predicates and dependency edges, rich seed keys, scheduled events and payloads, receipts, restricted knowledge, and future scene-profile responses. A scene-profile line may cross this boundary only after the server commits it as ordinary player-visible transcript dialogue.
+
 Owner-backup encryption and restore remain a later parity slice. The ordinary `export` operation is safe by default; full-state serialization is isolated behind the explicit `ownerBackup` operation.
 
 ## File operations

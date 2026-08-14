@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_test_player_projection_fixture()
 	_test_objective_progress_fixture_is_strictly_cached()
 	_test_malformed_or_unknown_progress_is_rejected()
+	_test_server_only_projection_fields_never_enter_cache()
 	_test_hidden_state_is_rejected()
 	_test_unknown_campaign_field_is_rejected()
 	_test_nested_authoritative_field_is_rejected()
@@ -37,7 +38,7 @@ func _initialize() -> void:
 	_test_local_demo_session_is_memory_only_and_expiring()
 	_test_local_demo_button_tracks_explicit_configuration()
 	if failures == 0:
-		print("Godot native tests passed: 24")
+		print("Godot native tests passed: 25")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -98,6 +99,31 @@ func _test_malformed_or_unknown_progress_is_rejected() -> void:
 	malformed_progress["completed"] = 3
 	var malformed_decoded: Dictionary = DtoDecoder.decode_campaign(malformed_fixture)
 	_expect(malformed_decoded.get("ok") == false and malformed_decoded.get("code") == "MALFORMED_RESPONSE", "inconsistent progress counts fail closed")
+
+func _test_server_only_projection_fields_never_enter_cache() -> void:
+	var server_fields := {
+		"sceneProfiles": [{"responses": ["Future response must stay server-side."]}],
+		"scheduledEvents": [{"payload": {"body": "Future payload must stay server-side."}}],
+		"actionReceipts": [{"requestFingerprint": "server-only-fingerprint"}],
+	}
+	for field: String in server_fields:
+		var fixture: Dictionary = _fixture("campaign-open-success.json")
+		var campaign: Dictionary = (fixture.get("data", {}) as Dictionary).get("campaign", {})
+		campaign[field] = server_fields[field]
+		var decoded: Dictionary = DtoDecoder.decode_campaign(fixture)
+		_expect(decoded.get("ok") == false and decoded.get("code") == "UNSAFE_DTO", "%s is rejected before caching" % field)
+
+	var restricted_fixture: Dictionary = _fixture("campaign-open-success.json")
+	var restricted_campaign: Dictionary = (restricted_fixture.get("data", {}) as Dictionary).get("campaign", {})
+	var knowledge: Array = restricted_campaign.get("knowledge", [])
+	knowledge.append({
+		"id": "knowledge-restricted",
+		"classification": "RESTRICTED",
+		"statement": "Restricted knowledge must stay server-side.",
+		"provenance": "server-only",
+	})
+	var restricted_decoded: Dictionary = DtoDecoder.decode_campaign(restricted_fixture)
+	_expect(restricted_decoded.get("ok") == false and restricted_decoded.get("code") == "UNSAFE_DTO", "restricted knowledge is rejected before caching")
 
 func _test_hidden_state_is_rejected() -> void:
 	var fixture: Dictionary = _fixture("campaign-open-success.json")

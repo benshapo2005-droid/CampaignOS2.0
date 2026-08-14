@@ -38,6 +38,15 @@ and local drafts. It must refresh authoritative state and require renewed
 confirmation before committing after reconnection. Hidden GM state, developer
 snapshots, AI context, and credentials are never persisted in the client cache.
 
+Scenario Pack catalogs expose only safe identity/default metadata, navigation,
+and action descriptors. Rich seed collections, seed keys, objective predicates
+and dependency edges, scheduled events and payloads, action receipts,
+restricted knowledge, and deterministic scene profiles remain server-only.
+Godot caches only the derived objective progress summary and ordinary committed
+player-visible state. Its strict decoder rejects unknown authoritative fields
+and `RESTRICTED` knowledge even if a malformed response attempts to include
+them.
+
 ## Migration and baseline governance
 
 Development proceeds through narrow, reviewed vertical slices: versioned API,

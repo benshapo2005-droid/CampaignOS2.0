@@ -128,6 +128,11 @@ static func decode_campaign(value: Variant) -> Dictionary:
 	for field: String in FORBIDDEN_CAMPAIGN_FIELDS:
 		if campaign.has(field):
 			return _failure("UNSAFE_DTO", "Player campaign included forbidden field: %s" % field)
+	var knowledge: Variant = campaign.get("knowledge", [])
+	if knowledge is Array:
+		for candidate: Variant in knowledge:
+			if candidate is Dictionary and (candidate as Dictionary).get("classification") == "RESTRICTED":
+				return _failure("UNSAFE_DTO", "Player campaign included restricted knowledge")
 	if not _valid_campaign(campaign):
 		return _failure("MALFORMED_RESPONSE", "Player campaign projection is invalid")
 	var progress_result := _decode_progress(campaign.get("progress"))

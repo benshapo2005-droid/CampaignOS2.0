@@ -8,6 +8,8 @@ Simulation OS stores one authoritative campaign aggregate in D1. Every saved agg
 
 `scenarioPackVersion` changes when pack data, rules, actions, modules, roles, or seed behavior change. If an existing campaign bound to an older pack needs state transformation, add a Scenario Pack migration keyed by pack ID and source version.
 
+Installed pack versions are addressed by exact ID and version. Creation alone may omit a version, in which case the registry uses the explicit default-version map. Campaign open, import, projection, and execution must use the stored exact version and fail closed when it is unavailable; they never infer a replacement from install order or semantic-version precedence. Navy JAG Career `0.1.0` remains the creation default for this foundation PR. The later Navy JAG `0.2` content PR may change that default only after acceptance and with its own compatibility evidence.
+
 `stateVersion` increments once per successful authoritative transition. It is an optimistic-concurrency token, not a schema version.
 
 ## Three separate migration paths
@@ -33,7 +35,7 @@ The current release keeps `engineSchemaVersion` at 1 because its projection, rul
 
 ## Import and failure policy
 
-Imports parse JSON, reject unsupported future versions, apply registered deterministic migrations, verify that the referenced Scenario Pack exists, and run the full campaign validator. A failure returns path-aware issues and never partially saves a campaign. Hidden GM state is never imported from or exported to the ordinary campaign file.
+Imports parse JSON, reject unsupported future versions, apply registered deterministic migrations, verify that the referenced exact Scenario Pack ID and version exists, and run the full campaign validator. A failure returns path-aware issues and never partially saves a campaign. Hidden GM state is never imported from or exported to the ordinary campaign file. Adding another installed pack version does not itself migrate or mutate an existing campaign.
 
 ## D1 deployment policy
 
