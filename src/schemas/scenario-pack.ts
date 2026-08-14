@@ -263,10 +263,11 @@ function validateSeedDependencies(value: unknown, namespace: Map<string, string>
     validateOptionalNullableOffset(item.dueOffsetMinutes, `${path}.dueOffsetMinutes`, issues);
     if (item.status !== undefined) requireEnum(item.status, DEPENDENCY_STATUSES, `${path}.status`, issues);
     validateOptionalNullableOffset(item.resolvedOffsetMinutes, `${path}.resolvedOffsetMinutes`, issues);
-    if (item.status === "resolved" && typeof item.resolvedOffsetMinutes !== "number") {
+    const effectiveStatus = item.status ?? "pending";
+    if (effectiveStatus === "resolved" && typeof item.resolvedOffsetMinutes !== "number") {
       issues.push(issue(`${path}.resolvedOffsetMinutes`, "missing_offset", `${path}.resolvedOffsetMinutes is required for a resolved dependency`));
     }
-    if (item.status !== undefined && item.status !== "resolved" && item.resolvedOffsetMinutes != null) {
+    if (effectiveStatus !== "resolved" && item.resolvedOffsetMinutes != null) {
       issues.push(issue(`${path}.resolvedOffsetMinutes`, "invalid_status", `${path}.resolvedOffsetMinutes requires resolved status`));
     }
   });

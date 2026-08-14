@@ -8,7 +8,11 @@ export function processDueScheduledEvents(
 ) {
   const createdIds: string[] = [];
   const due = campaign.scheduledEvents
-    .filter((scheduled) => scheduled.status === "pending" && scheduled.dueAt <= campaign.clock.ts)
+    .filter((scheduled) =>
+      scheduled.status === "pending" &&
+      scheduled.dueAt <= campaign.clock.ts &&
+      scheduled.ruleId.startsWith("generic."),
+    )
     .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id));
 
   for (const scheduled of due) {

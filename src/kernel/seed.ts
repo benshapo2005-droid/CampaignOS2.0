@@ -142,7 +142,13 @@ export function hydrateRichScenarioSeed(
     scheduledEvents: (seed.scheduledConsequences ?? []).map((item) => {
       const dependencyId = resolve(item.dependency);
       const dueAt = at(item.dueOffsetMinutes);
-      const payload = { dependencyId, ...structuredClone(item.message) };
+      const payload = {
+        dependencyId,
+        from: item.message.from,
+        to: item.message.to,
+        subject: item.message.subject,
+        body: item.message.body,
+      };
       return {
         id: resolve(item.key),
         dueAt,

@@ -4,6 +4,7 @@ import test from "node:test";
 import { createRouteHandlers } from "../app/api/simulation/route.ts";
 import { createCampaign, projectForDeveloper, projectForPlayer } from "../src/kernel/index.ts";
 import { getScenarioPack } from "../src/scenario/registry.ts";
+import type { ScenarioPack } from "../src/scenario/types.ts";
 
 const headers = { "oai-authenticated-user-email": "owner@example.com", "content-type": "application/json" };
 
@@ -17,10 +18,10 @@ function campaignFixture() {
   });
 }
 
-function serviceFixture() {
+function serviceFixture(pack: ScenarioPack = getScenarioPack("custom-sandbox")) {
   const campaign = campaignFixture();
   return {
-    async listCampaigns() { return { campaigns: [], packs: [getScenarioPack("custom-sandbox")], actor: { id: "owner@example.com", email: "owner@example.com", displayName: "Owner", source: "sites_header" as const, platformAccountId: null, identityEvidence: [{ kind: "verified_email" as const, value: "owner@example.com", source: "sites_header" as const }] }, capabilities: {} }; },
+    async listCampaigns() { return { campaigns: [], packs: [pack], actor: { id: "owner@example.com", email: "owner@example.com", displayName: "Owner", source: "sites_header" as const, platformAccountId: null, identityEvidence: [{ kind: "verified_email" as const, value: "owner@example.com", source: "sites_header" as const }] }, capabilities: {} }; },
     async openCampaign() { return projectForPlayer(campaign); },
     async createCampaign() { return projectForPlayer(campaign); },
     async importCampaign() { return projectForPlayer(campaign); },
@@ -33,6 +34,36 @@ function serviceFixture() {
     async getDeveloperSnapshot() { return projectForDeveloper(campaign, getScenarioPack("custom-sandbox"), {}, { includedInPlayerAPI: false }); },
   };
 }
+
+test("legacy bootstrap projects public pack fields without server-only rich seed content", async () => {
+  const pack = structuredClone(getScenarioPack("custom-sandbox"));
+  pack.seed.sceneProfiles = [{ person: "chief", responses: ["Server-only response."] }];
+  pack.seed.scheduledConsequences = [{
+    key: "private_response",
+    dueOffsetMinutes: 30,
+    ruleId: "scenario.dependency_response",
+    dependency: "private_dependency",
+    message: {
+      from: "Chief",
+      to: "Player",
+      subject: "Server-only subject",
+      body: "Server-only body",
+    },
+  }];
+  const handlers = createRouteHandlers(serviceFixture(pack));
+
+  const response = await handlers.GET(new Request("https://simulation.test/api/simulation", { headers }));
+  const body = await response.json() as { packs: Array<Record<string, unknown>> };
+  const projected = body.packs[0]!;
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(projected.roles, pack.roles);
+  assert.deepEqual(projected.modules, pack.modules);
+  assert.deepEqual(projected.actions, pack.actions);
+  assert.deepEqual(projected.seed, { clock: pack.seed.clock });
+  assert.equal(JSON.stringify(projected).includes("Server-only response."), false);
+  assert.equal(JSON.stringify(projected).includes("Server-only body"), false);
+});
 
 test("campaign GET returns a player projection without diagnostics", async () => {
   const handlers = createRouteHandlers(serviceFixture());

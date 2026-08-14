@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { createCampaign } from "../src/kernel/index.ts";
+import { advanceAndCatchUp, createCampaign } from "../src/kernel/index.ts";
 import { validateScenarioPackDeep } from "../src/schemas/scenario-pack.ts";
 import { getScenarioPack } from "../src/scenario/registry.ts";
 import type { ScenarioPack } from "../src/scenario/types.ts";
@@ -187,6 +187,45 @@ test("rich seed hydrates deterministic campaign-scoped IDs, minute offsets, and 
   assert.deepEqual(campaign.records.interactions, []);
 });
 
+test("scenario dependency responses remain pending when due until their executor is registered", () => {
+  const campaign = createCampaign({
+    campaignId: "cmp-rich-pending",
+    pack: richPack(),
+    roleId: "player",
+    identity: { displayName: "Alex Morgan", pronouns: "they/them" },
+    startAt: START,
+  });
+  const initialMessageCount = campaign.records.messages.length;
+
+  const advanced = advanceAndCatchUp(campaign, 90, "advance-rich-response").campaign;
+
+  assert.equal(advanced.clock.ts, "2031-06-01T11:45:00.000Z");
+  assert.equal(advanced.scheduledEvents[0]?.status, "pending");
+  assert.equal(advanced.dependencies[0]?.status, "pending");
+  assert.equal(advanced.dependencies[0]?.resolvedAt, null);
+  assert.equal(advanced.records.messages.length, initialMessageCount);
+  assert.equal(advanced.eventLog.some((event) => event.type === "dependency.resolved"), false);
+});
+
+test("scheduled message fields cannot override authoritative dependency linkage", () => {
+  const pack = richPack() as unknown as {
+    seed: { scheduledConsequences: Array<{ message: Record<string, unknown> }> };
+  };
+  pack.seed.scheduledConsequences[0]!.message.dependencyId = "dependency-forged";
+  pack.seed.scheduledConsequences[0]!.message.unexpected = "server-payload-injection";
+
+  const campaign = createCampaign({
+    campaignId: "cmp-rich-payload",
+    pack: pack as unknown as ScenarioPack,
+    roleId: "player",
+    identity: { displayName: "Alex Morgan" },
+    startAt: START,
+  });
+
+  assert.equal(campaign.scheduledEvents[0]?.payload.dependencyId, campaign.dependencies[0]?.id);
+  assert.equal("unexpected" in campaign.scheduledEvents[0]!.payload, false);
+});
+
 test("clock-only seed preserves the existing fallback campaign byte for byte", () => {
   const expected = JSON.parse(
     readFileSync(new URL("./fixtures/clock-only-campaign.json", import.meta.url), "utf8"),
@@ -249,6 +288,19 @@ test("rich seed validator rejects invalid statuses and dependency types", () => 
   if (validation.ok) return;
   assert.ok(validation.issues.some((item) => item.path === "seed.messages.0.status" && item.code === "invalid_enum"));
   assert.ok(validation.issues.some((item) => item.path === "seed.dependencies.0.type" && item.code === "invalid_enum"));
+});
+
+test("rich seed validator treats omitted dependency status as pending", () => {
+  const pack = richPack() as unknown as { seed: { dependencies: Array<Record<string, unknown>> } };
+  pack.seed.dependencies[0]!.resolvedOffsetMinutes = 30;
+
+  const validation = validateScenarioPackDeep(pack);
+
+  assert.equal(validation.ok, false);
+  if (validation.ok) return;
+  assert.ok(validation.issues.some((item) =>
+    item.path === "seed.dependencies.0.resolvedOffsetMinutes" && item.code === "invalid_status",
+  ));
 });
 
 test("rich seed validator rejects non-integer offsets and calendar ranges", () => {

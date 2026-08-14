@@ -7,6 +7,7 @@ import {
   DefaultSimulationApplicationService,
   type SimulationApplicationService,
 } from "../../../src/application/simulation-service.ts";
+import { projectPackForLegacyClient } from "../../../src/projections/legacy-pack.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -16,10 +17,11 @@ export function createRouteHandlers(service: SimulationApplicationService) {
       try {
         const actor = requireActor(request);
         const campaignId = new URL(request.url).searchParams.get("campaignId");
+        const data = campaignId
+          ? { campaign: await service.openCampaign(actor, campaignId) }
+          : legacyBootstrap(await service.listCampaigns(actor));
         return Response.json(
-          campaignId
-            ? { campaign: await service.openCampaign(actor, campaignId) }
-            : await service.listCampaigns(actor),
+          data,
         );
       } catch (error) {
         return applicationErrorResponse(error);
@@ -52,6 +54,13 @@ export function createRouteHandlers(service: SimulationApplicationService) {
         return applicationErrorResponse(error);
       }
     },
+  };
+}
+
+function legacyBootstrap(bootstrap: Awaited<ReturnType<SimulationApplicationService["listCampaigns"]>>) {
+  return {
+    ...bootstrap,
+    packs: bootstrap.packs.map(projectPackForLegacyClient),
   };
 }
 
