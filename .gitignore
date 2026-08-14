@@ -44,3 +44,4 @@ tsconfig.tsbuildinfo
 /clients/godot/.godot/
 /clients/godot/build/
 /.godot-runtime/
+/artifacts/local-demo/
