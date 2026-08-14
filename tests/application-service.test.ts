@@ -95,7 +95,7 @@ test("opening a campaign performs due catch-up then returns only a player projec
   assert.equal(store.saveAttempts, 1);
 });
 
-test("repeated opens do not commit state for a due deferred scenario rule", async () => {
+test("repeated opens do not commit state for a due unregistered scheduled rule", async () => {
   const campaign = campaignFixture();
   campaign.dependencies.push({
     id: "dependency-deferred-scenario",
@@ -111,7 +111,7 @@ test("repeated opens do not commit state for a due deferred scenario rule", asyn
   campaign.scheduledEvents.push({
     id: "scheduled-deferred-scenario",
     dueAt: campaign.clock.ts,
-    ruleId: "scenario.dependency_response",
+    ruleId: "scenario.unregistered",
     causeEventId: campaign.eventLog[0]!.id,
     status: "pending",
     payload: { dependencyId: "dependency-deferred-scenario" },

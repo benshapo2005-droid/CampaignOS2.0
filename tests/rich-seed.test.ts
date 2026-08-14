@@ -187,7 +187,7 @@ test("rich seed hydrates deterministic campaign-scoped IDs, minute offsets, and 
   assert.deepEqual(campaign.records.interactions, []);
 });
 
-test("scenario dependency responses remain pending when due until their executor is registered", () => {
+test("registered scenario dependency responses deliver their declared message when due", () => {
   const campaign = createCampaign({
     campaignId: "cmp-rich-pending",
     pack: richPack(),
@@ -200,11 +200,22 @@ test("scenario dependency responses remain pending when due until their executor
   const advanced = advanceAndCatchUp(campaign, 90, "advance-rich-response").campaign;
 
   assert.equal(advanced.clock.ts, "2031-06-01T11:45:00.000Z");
-  assert.equal(advanced.scheduledEvents[0]?.status, "pending");
-  assert.equal(advanced.dependencies[0]?.status, "pending");
-  assert.equal(advanced.dependencies[0]?.resolvedAt, null);
-  assert.equal(advanced.records.messages.length, initialMessageCount);
-  assert.equal(advanced.eventLog.some((event) => event.type === "dependency.resolved"), false);
+  assert.equal(advanced.scheduledEvents[0]?.status, "processed");
+  assert.equal(advanced.dependencies[0]?.status, "resolved");
+  assert.equal(advanced.dependencies[0]?.resolvedAt, "2031-06-01T11:45:00.000Z");
+  assert.equal(advanced.records.messages.length, initialMessageCount + 1);
+  assert.deepEqual(advanced.records.messages.at(-1), {
+    id: advanced.actionReceipts.at(-1)?.createdIds[0],
+    direction: "received",
+    from: "Chief Rivera",
+    to: "Alex Morgan",
+    subject: "Records response",
+    body: "The requested records are ready.",
+    ts: "2031-06-01T11:45:00.000Z",
+    immutable: true,
+    status: "received",
+  });
+  assert.equal(advanced.eventLog.filter((event) => event.type === "dependency.resolved").length, 1);
 });
 
 test("scheduled message fields cannot override authoritative dependency linkage", () => {
