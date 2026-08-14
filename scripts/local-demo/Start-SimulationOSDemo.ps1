@@ -2,20 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 function Test-LoopbackPortOccupied {
-    $client = [Net.Sockets.TcpClient]::new()
-    try {
-        $connection = $client.ConnectAsync("127.0.0.1", 8788)
-        if (-not $connection.Wait(750)) {
-            return $false
-        }
-        return $client.Connected
-    }
-    catch {
-        return $false
-    }
-    finally {
-        $client.Dispose()
-    }
+    return Test-NetConnection -ComputerName "127.0.0.1" -Port 8788 -InformationLevel Quiet -WarningAction SilentlyContinue
 }
 
 function Wait-ForBackendHealth {
@@ -63,7 +50,7 @@ function Wait-ForBackendHealth {
     throw "The local demo backend did not become healthy within 15 seconds."
 }
 
-$backendProcess = $null
+$backend = $null
 $exitCode = 1
 
 try {
@@ -86,13 +73,13 @@ try {
         throw "TCP port 8788 is already occupied. Stop the process using it and try again."
     }
 
-    $backendProcess = Start-Process -FilePath $nodeCommand.Source `
+    $backend = Start-Process -FilePath $nodeCommand.Source `
         -ArgumentList "--experimental-strip-types", "tools/local-demo/cli.ts" `
         -WorkingDirectory $repositoryRoot `
         -PassThru `
         -WindowStyle Hidden
 
-    Wait-ForBackendHealth -BackendProcess $backendProcess
+    Wait-ForBackendHealth -BackendProcess $backend
 
     $demoProcess = Start-Process -FilePath $demoExecutable `
         -WorkingDirectory (Split-Path -Parent $demoExecutable) `
@@ -106,15 +93,15 @@ catch {
     $exitCode = 1
 }
 finally {
-    if ($null -ne $backendProcess) {
+    if ($null -ne $backend) {
         try {
-            if (-not $backendProcess.HasExited) {
-                Stop-Process -Id $backendProcess.Id -Force -ErrorAction Stop
-                Wait-Process -Id $backendProcess.Id -Timeout 5 -ErrorAction SilentlyContinue
+            if (-not $backend.HasExited) {
+                Stop-Process -Id $backend.Id -Force -ErrorAction Stop
+                Wait-Process -Id $backend.Id -Timeout 5 -ErrorAction SilentlyContinue
             }
         }
         catch {
-            [Console]::Error.WriteLine("The local demo backend process $($backendProcess.Id) could not be stopped: $($_.Exception.Message)")
+            [Console]::Error.WriteLine("The local demo backend process $($backend.Id) could not be stopped: $($_.Exception.Message)")
             if ($exitCode -eq 0) {
                 $exitCode = 1
             }

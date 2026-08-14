@@ -14,17 +14,18 @@ This owner demo is an unsigned Windows build of the Godot client backed by the r
 From the repository root, either pass the Godot executable explicitly:
 
 ```powershell
-powershell -NoProfile -File scripts/local-demo/Build-SimulationOSDemo.ps1 -GodotPath "C:\path\to\Godot_v4.7.1-stable_win64_console.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local-demo/Build-SimulationOSDemo.ps1 -GodotPath "C:\path\to\Godot_v4.7.1-stable_win64_console.exe"
 ```
 
 or set `GODOT_4_7_1` to that executable and omit `-GodotPath`:
 
 ```powershell
 $env:GODOT_4_7_1 = "C:\path\to\Godot_v4.7.1-stable_win64_console.exe"
-powershell -NoProfile -File scripts/local-demo/Build-SimulationOSDemo.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local-demo/Build-SimulationOSDemo.ps1
 ```
 
 The builder accepts only Godot `4.7.1.stable` and writes the bundle to `artifacts/local-demo/`. That directory is ignored by Git.
+If Windows reports that script execution is disabled, use the commands above exactly: `-ExecutionPolicy Bypass` applies only to that PowerShell process and is the verified execution-policy recovery for this trusted local script.
 
 ## Launch
 

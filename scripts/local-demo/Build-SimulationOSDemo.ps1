@@ -61,8 +61,33 @@ foreach ($candidate in @($artifactParent, $artifactDirectory)) {
 }
 
 New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
-$demoExecutable = Join-Path $artifactDirectory "SimulationOSLocalDemo.exe"
-$demoPack = Join-Path $artifactDirectory "SimulationOSLocalDemo.pck"
+$resolvedArtifactDirectory = (Resolve-Path -LiteralPath $artifactDirectory).Path
+$artifactItem = Get-Item -LiteralPath $resolvedArtifactDirectory -Force
+if (-not $resolvedArtifactDirectory.Equals($expectedArtifactDirectory, [StringComparison]::OrdinalIgnoreCase) -or
+    ($artifactItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "Refusing to write to an unexpected or redirected artifact directory: $resolvedArtifactDirectory"
+}
+
+$bundleFilenames = @(
+    "SimulationOSLocalDemo.exe",
+    "SimulationOSLocalDemo.pck",
+    "Start-SimulationOSDemo.ps1",
+    "Start-SimulationOSDemo.cmd",
+    "local-demo.md"
+)
+
+foreach ($filename in $bundleFilenames) {
+    $destination = Join-Path $resolvedArtifactDirectory $filename
+    if (Test-Path -LiteralPath $destination) {
+        Remove-Item -LiteralPath $destination -Force
+    }
+    if (Test-Path -LiteralPath $destination) {
+        throw "Refusing to write because an old bundle entry could not be unlinked: $destination"
+    }
+}
+
+$demoExecutable = Join-Path $resolvedArtifactDirectory "SimulationOSLocalDemo.exe"
+$demoPack = Join-Path $resolvedArtifactDirectory "SimulationOSLocalDemo.pck"
 
 & $GodotPath --headless --editor --quit-after 1 --path $godotProject
 if ($LASTEXITCODE -ne 0) {
@@ -84,8 +109,8 @@ $launcherScript = Resolve-RequiredFile -Path (Join-Path $PSScriptRoot "Start-Sim
 $launcherCommand = Resolve-RequiredFile -Path (Join-Path $PSScriptRoot "Start-SimulationOSDemo.cmd") -Description "command launcher"
 $ownerGuide = Resolve-RequiredFile -Path (Join-Path $repositoryRoot "docs\local-demo.md") -Description "owner guide"
 
-Copy-Item -LiteralPath $launcherScript -Destination (Join-Path $artifactDirectory "Start-SimulationOSDemo.ps1") -Force
-Copy-Item -LiteralPath $launcherCommand -Destination (Join-Path $artifactDirectory "Start-SimulationOSDemo.cmd") -Force
-Copy-Item -LiteralPath $ownerGuide -Destination (Join-Path $artifactDirectory "local-demo.md") -Force
+Copy-Item -LiteralPath $launcherScript -Destination (Join-Path $resolvedArtifactDirectory "Start-SimulationOSDemo.ps1")
+Copy-Item -LiteralPath $launcherCommand -Destination (Join-Path $resolvedArtifactDirectory "Start-SimulationOSDemo.cmd")
+Copy-Item -LiteralPath $ownerGuide -Destination (Join-Path $resolvedArtifactDirectory "local-demo.md")
 
-Write-Host "Local demo bundle created at $artifactDirectory"
+Write-Host "Local demo bundle created at $resolvedArtifactDirectory"
