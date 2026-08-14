@@ -16,7 +16,7 @@ const FORBIDDEN_KEYS_ANYWHERE: PackedStringArray = [
 	"privateClocks", "futurePlans", "validationFailures", "migrations", "capabilities",
 	"hiddenStateBoundary", "scenarioValidationFailures", "trustedServerFields",
 ]
-const ALLOWED_PACK_FIELDS: PackedStringArray = ["id", "name", "version", "family", "description", "modules", "actions"]
+const ALLOWED_PACK_FIELDS: PackedStringArray = ["id", "name", "version", "family", "description", "isDefault", "modules", "actions"]
 const ALLOWED_PACK_ACTION_FIELDS: PackedStringArray = [
 	"id", "label", "category", "kind", "commitActionId", "consequential", "requiredFields",
 	"clientWritableFields", "explicitConfirmation", "timeCostMinutes", "liveSceneRequirement",
@@ -86,6 +86,8 @@ static func _decode_pack(value: Variant) -> Dictionary:
 			return _failure("UNSAFE_DTO", "Native pack included unknown field: %s" % field)
 	if not _nonempty_string(pack.get("id")) or not _nonempty_string(pack.get("name")) or not _nonempty_string(pack.get("version")) or not _nonempty_string(pack.get("family")):
 		return _failure("MALFORMED_RESPONSE", "Native pack identity is invalid")
+	if not pack.get("isDefault") is bool:
+		return _failure("MALFORMED_RESPONSE", "Native pack default metadata is required")
 	if not pack.get("modules") is Array or not pack.get("actions") is Array:
 		return _failure("MALFORMED_RESPONSE", "Native pack modules and actions are required")
 	var modules := _copy_array(pack.modules, ["id", "label", "renderer"])
@@ -107,6 +109,7 @@ static func _decode_pack(value: Variant) -> Dictionary:
 		"name": pack.name,
 		"version": pack.version,
 		"family": pack.family,
+		"isDefault": pack.isDefault,
 		"description": pack.get("description", ""),
 		"modules": modules,
 		"actions": actions,

@@ -251,18 +251,19 @@ test("rich seed identity, links, scheduled IDs, and fingerprints are campaign de
 
 test("native and legacy catalogs omit objective and rich server-only contracts", () => {
   const pack = objectiveRichPack();
-  const native = projectPackForNativeClient(pack);
+  const native = projectPackForNativeClient(pack, true);
   const [legacy] = projectPackCatalogForLegacyClient([pack], { [pack.id]: pack.version });
 
   assert.deepEqual(
     Object.keys(native).toSorted(),
-    ["id", "name", "version", "family", "description", "modules", "actions"].toSorted(),
+    ["id", "name", "version", "family", "description", "modules", "actions", "isDefault"].toSorted(),
   );
   assert.deepEqual(
     Object.keys(legacy!).toSorted(),
     ["id", "name", "version", "family", "description", "roles", "modules", "actions", "isDefault", "seed"].toSorted(),
   );
   assert.equal(legacy!.isDefault, true);
+  assert.equal(native.isDefault, true);
   assert.deepEqual(legacy!.seed, { clock: pack.seed.clock });
   assert.equal(native.id, pack.id);
   assert.equal(legacy!.id, pack.id);

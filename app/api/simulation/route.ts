@@ -8,7 +8,6 @@ import {
   type SimulationApplicationService,
 } from "../../../src/application/simulation-service.ts";
 import { projectPackCatalogForLegacyClient } from "../../../src/projections/legacy-pack.ts";
-import { scenarioPackDefaultVersions } from "../../../src/scenario/registry.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -59,9 +58,10 @@ export function createRouteHandlers(service: SimulationApplicationService) {
 }
 
 function legacyBootstrap(bootstrap: Awaited<ReturnType<SimulationApplicationService["listCampaigns"]>>) {
+  const { defaultVersions, ...clientBootstrap } = bootstrap;
   return {
-    ...bootstrap,
-    packs: projectPackCatalogForLegacyClient(bootstrap.packs, scenarioPackDefaultVersions),
+    ...clientBootstrap,
+    packs: projectPackCatalogForLegacyClient(bootstrap.packs, defaultVersions),
   };
 }
 

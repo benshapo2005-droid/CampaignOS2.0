@@ -25,3 +25,13 @@ test("storage failure has a distinct retryable recovery state", async () => {
   assert.match(sources, /STORAGE_UNAVAILABLE/);
   assert.match(sources, /Retry opening Simulation OS/);
 });
+
+test("React creation surfaces receive only configured default pack versions", async () => {
+  const source = await readFile("app/components/simulation/SimulationApp.tsx", "utf8");
+
+  assert.match(source, /const creationPacks = useMemo\(\(\) => creationScenarioPacks\(scenarioPacks\)/);
+  assert.equal(source.match(/scenarioPacks=\{creationPacks\}/g)?.length, 2);
+  assert.match(source, /key=\{scenarioPackKey\(candidate\)\}/);
+  assert.match(source, /key=\{scenarioPackKey\(pack\)\}/);
+  assert.match(source, /findScenarioPack\(scenarioPacks, campaign\.scenarioPackId, campaign\.scenarioPackVersion\)/);
+});

@@ -19,8 +19,12 @@ import { makeId } from "../kernel/util.ts";
 import type { DeveloperSnapshot, PlayerCampaignProjection } from "../projections/types.ts";
 import { getPreparationDescriptor, type PreparationDescriptor } from "../registries/preparation.ts";
 import { ActionValidationError } from "../rules/action-validation.ts";
-import { getScenarioPack, scenarioPacks } from "../scenario/registry.ts";
-import type { ScenarioPack, ScenarioPackRegistry } from "../scenario/types.ts";
+import { getScenarioPack, scenarioPackDefaultVersions, scenarioPacks } from "../scenario/registry.ts";
+import type {
+  ScenarioPack,
+  ScenarioPackDefaultVersions,
+  ScenarioPackRegistry,
+} from "../scenario/types.ts";
 import { buildCapabilityReport, hiddenStateBoundary } from "./capabilities.ts";
 import type { AdvanceTimeCommand, AICommand, CommitCommand, CreateCampaignCommand } from "./commands.ts";
 import { CampaignNotFoundError, StorageUnavailableError } from "./errors.ts";
@@ -28,6 +32,7 @@ import { CampaignNotFoundError, StorageUnavailableError } from "./errors.ts";
 export type SimulationBootstrap = {
   campaigns: CampaignSummary[];
   packs: typeof scenarioPacks;
+  defaultVersions: ScenarioPackDefaultVersions;
   actor: AuthenticatedActor;
   capabilities: ReturnType<typeof buildCapabilityReport>;
 };
@@ -78,7 +83,11 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
   constructor(dependencies: ServiceDependencies) {
     this.persistence = dependencies.persistence;
     this.scheduler = dependencies.scheduler;
-    this.scenarioPackRegistry = dependencies.scenarioPackRegistry ?? { scenarioPacks, getScenarioPack };
+    this.scenarioPackRegistry = dependencies.scenarioPackRegistry ?? {
+      scenarioPacks,
+      defaultVersions: scenarioPackDefaultVersions,
+      getScenarioPack,
+    };
     this.fileStorage = dependencies.fileStorage;
     this.aiOrchestrator = dependencies.aiOrchestrator ?? orchestrateAI;
     this.campaignIdFactory = dependencies.campaignIdFactory ?? newCampaignId;
@@ -91,6 +100,7 @@ export class DefaultSimulationApplicationService implements SimulationApplicatio
     return {
       campaigns: await this.persistence.listCampaigns(owner.id),
       packs: this.scenarioPackRegistry.scenarioPacks,
+      defaultVersions: this.scenarioPackRegistry.defaultVersions,
       actor,
       capabilities: buildCapabilityReport(actor, health, await this.fileHealth()),
     };

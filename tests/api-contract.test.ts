@@ -4,7 +4,7 @@ import test from "node:test";
 import { createRouteHandlers } from "../app/api/simulation/route.ts";
 import { createCampaign, projectForDeveloper, projectForPlayer } from "../src/kernel/index.ts";
 import { getScenarioPack } from "../src/scenario/registry.ts";
-import type { ScenarioPack } from "../src/scenario/types.ts";
+import type { ScenarioPack, ScenarioPackDefaultVersions } from "../src/scenario/types.ts";
 
 const headers = { "oai-authenticated-user-email": "owner@example.com", "content-type": "application/json" };
 
@@ -18,12 +18,15 @@ function campaignFixture() {
   });
 }
 
-function serviceFixture(packOrPacks: ScenarioPack | ScenarioPack[] = getScenarioPack("custom-sandbox")) {
+function serviceFixture(
+  packOrPacks: ScenarioPack | ScenarioPack[] = getScenarioPack("custom-sandbox"),
+  defaultVersions: ScenarioPackDefaultVersions = { "custom-sandbox": "0.1.0" },
+) {
   const campaign = campaignFixture();
   const packs = Array.isArray(packOrPacks) ? packOrPacks : [packOrPacks];
   const campaignPack = getScenarioPack("custom-sandbox");
   return {
-    async listCampaigns() { return { campaigns: [], packs, actor: { id: "owner@example.com", email: "owner@example.com", displayName: "Owner", source: "sites_header" as const, platformAccountId: null, identityEvidence: [{ kind: "verified_email" as const, value: "owner@example.com", source: "sites_header" as const }] }, capabilities: {} }; },
+    async listCampaigns() { return { campaigns: [], packs, defaultVersions, actor: { id: "owner@example.com", email: "owner@example.com", displayName: "Owner", source: "sites_header" as const, platformAccountId: null, identityEvidence: [{ kind: "verified_email" as const, value: "owner@example.com", source: "sites_header" as const }] }, capabilities: {} }; },
     async openCampaign() { return projectForPlayer(campaign, campaignPack); },
     async createCampaign() { return projectForPlayer(campaign, campaignPack); },
     async importCampaign() { return projectForPlayer(campaign, campaignPack); },
@@ -70,14 +73,16 @@ test("legacy bootstrap projects public pack fields without server-only rich seed
 test("legacy bootstrap marks only the explicitly configured default pack version", async () => {
   const defaultPack = structuredClone(getScenarioPack("custom-sandbox"));
   const newerPack = { ...structuredClone(defaultPack), version: "0.2.0" };
-  const handlers = createRouteHandlers(serviceFixture([newerPack, defaultPack]));
+  const handlers = createRouteHandlers(
+    serviceFixture([newerPack, defaultPack], { "custom-sandbox": "0.2.0" }),
+  );
 
   const response = await handlers.GET(new Request("https://simulation.test/api/simulation", { headers }));
   const body = await response.json() as { packs: Array<{ version: string; isDefault?: boolean }> };
 
   assert.deepEqual(body.packs.map(({ version, isDefault }) => ({ version, isDefault })), [
-    { version: "0.2.0", isDefault: false },
-    { version: "0.1.0", isDefault: true },
+    { version: "0.2.0", isDefault: true },
+    { version: "0.1.0", isDefault: false },
   ]);
 });
 

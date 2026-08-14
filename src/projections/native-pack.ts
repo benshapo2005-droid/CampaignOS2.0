@@ -21,12 +21,16 @@ export type NativeScenarioPack = {
   name: string;
   version: string;
   family: string;
+  isDefault: boolean;
   description?: string;
   modules: Array<{ id: string; label: string; renderer: string }>;
   actions: NativeActionCatalogItem[];
 };
 
-export function projectPackForNativeClient(pack: ScenarioPack): NativeScenarioPack {
+export function projectPackForNativeClient(
+  pack: ScenarioPack,
+  isDefault: boolean,
+): NativeScenarioPack {
   const actions: NativeActionCatalogItem[] = listActionDeclarations(pack).map((declaration) => {
     const action = resolveActionDefinition(pack, declaration.id);
     const preparation = getPreparationDescriptor(pack, declaration.id);
@@ -65,6 +69,7 @@ export function projectPackForNativeClient(pack: ScenarioPack): NativeScenarioPa
     name: pack.name,
     version: pack.version,
     family: pack.family,
+    isDefault,
     ...(pack.description ? { description: pack.description } : {}),
     modules: pack.modules
       .filter((module) => module.renderer !== "director")

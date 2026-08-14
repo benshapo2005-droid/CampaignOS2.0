@@ -2,6 +2,16 @@ import type { ScenarioPack } from "../scenario/types.ts";
 
 export type ClientScenarioPack = ScenarioPack & { isDefault: boolean };
 
+export function creationScenarioPacks(
+  scenarioPacks: readonly ClientScenarioPack[],
+): ClientScenarioPack[] {
+  return scenarioPacks.filter((pack) => pack.isDefault);
+}
+
+export function scenarioPackKey(pack: Pick<ClientScenarioPack, "id" | "version">): string {
+  return `${pack.id}@${pack.version}`;
+}
+
 export function findScenarioPack(
   scenarioPacks: ClientScenarioPack[],
   id: string,

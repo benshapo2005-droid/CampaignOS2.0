@@ -216,5 +216,6 @@ export type ScenarioPackDefaultVersions = Readonly<Record<string, string>>;
 
 export type ScenarioPackRegistry = {
   scenarioPacks: ScenarioPack[];
+  defaultVersions: ScenarioPackDefaultVersions;
   getScenarioPack(id: string, version?: string): ScenarioPack;
 };

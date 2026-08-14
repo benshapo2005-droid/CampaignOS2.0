@@ -5,6 +5,8 @@ import * as registry from "../src/scenario/registry.ts";
 import type { ScenarioPack } from "../src/scenario/types.ts";
 
 type TestScenarioRegistry = {
+  scenarioPacks: ScenarioPack[];
+  defaultVersions: Readonly<Record<string, string>>;
   getScenarioPack(id: string, version?: string): ScenarioPack;
 };
 
@@ -26,8 +28,54 @@ test("a test-local registry resolves coexisting versions and honors its explicit
     { "navy-jag-career": "0.1.0" },
   );
 
+  assert.deepEqual(localRegistry.scenarioPacks.map((pack) => pack.version), ["0.2.0", "0.1.0"]);
+  assert.deepEqual({ ...localRegistry.defaultVersions }, { "navy-jag-career": "0.1.0" });
   assert.equal(localRegistry.getScenarioPack("navy-jag-career").version, "0.1.0");
   assert.equal(localRegistry.getScenarioPack("navy-jag-career", "0.2.0").version, "0.2.0");
+});
+
+test("a registry rejects duplicate pack identities regardless of install order", () => {
+  const navyJag010 = structuredClone(registry.getScenarioPack("navy-jag-career", "0.1.0"));
+
+  assert.throws(
+    () => registry.createScenarioPackRegistry(
+      [navyJag010, structuredClone(navyJag010)],
+      { "navy-jag-career": "0.1.0" },
+    ),
+    /Duplicate Scenario Pack identity: navy-jag-career@0\.1\.0/,
+  );
+});
+
+test("a registry requires one installed explicit default for every pack ID", () => {
+  const navyJag010 = structuredClone(registry.getScenarioPack("navy-jag-career", "0.1.0"));
+  const sandbox010 = structuredClone(registry.getScenarioPack("custom-sandbox", "0.1.0"));
+
+  assert.throws(
+    () => registry.createScenarioPackRegistry(
+      [navyJag010, sandbox010],
+      { "navy-jag-career": "0.1.0" },
+    ),
+    /No default Scenario Pack version is configured: custom-sandbox/,
+  );
+  assert.throws(
+    () => registry.createScenarioPackRegistry(
+      [navyJag010],
+      { "navy-jag-career": "0.2.0" },
+    ),
+    /Scenario Pack default version is not installed: navy-jag-career@0\.2\.0/,
+  );
+});
+
+test("a registry rejects default metadata for an unknown pack ID", () => {
+  const navyJag010 = structuredClone(registry.getScenarioPack("navy-jag-career", "0.1.0"));
+
+  assert.throws(
+    () => registry.createScenarioPackRegistry(
+      [navyJag010],
+      { "navy-jag-career": "0.1.0", "unknown-pack": "0.1.0" },
+    ),
+    /Default Scenario Pack ID is not installed: unknown-pack/,
+  );
 });
 
 test("a test-local registry fails closed when an installed pack lacks the requested version", () => {

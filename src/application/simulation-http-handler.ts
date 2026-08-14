@@ -91,9 +91,12 @@ async function handlePost(
 }
 
 function nativeBootstrap(bootstrap: Awaited<ReturnType<SimulationApplicationService["listCampaigns"]>>) {
+  const { defaultVersions, ...clientBootstrap } = bootstrap;
   return {
-    ...bootstrap,
-    packs: bootstrap.packs.map(projectPackForNativeClient),
+    ...clientBootstrap,
+    packs: bootstrap.packs.map((pack) =>
+      projectPackForNativeClient(pack, defaultVersions[pack.id] === pack.version)
+    ),
   };
 }
 

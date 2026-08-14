@@ -4,7 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AIProposal, AIRole } from "../../../src/ai/types";
 import type { CampaignSummary, Capabilities, DeveloperSnapshot, PlayerCampaignProjection, PreparedAction } from "../../../src/client/types";
 import { useSimulationController } from "../../../src/client/useSimulationController";
-import { findScenarioPack, type ClientScenarioPack } from "../../../src/client/scenario-catalog";
+import {
+  creationScenarioPacks,
+  findScenarioPack,
+  scenarioPackKey,
+  type ClientScenarioPack,
+} from "../../../src/client/scenario-catalog";
 import { ENGINE_SCHEMA_VERSION } from "../../../src/kernel/types";
 import { isRegisteredModuleRenderer, type ModuleRendererId } from "../../../src/registries/modules";
 import { getPreparationDescriptor } from "../../../src/registries/preparation";
@@ -58,11 +63,12 @@ export function SimulationApp({
 }) {
   const controller = useSimulationController();
   const { campaigns, campaign, capabilities, developerSnapshot, loading, saving, notice, status, refreshIndex, clearNotice } = controller;
+  const creationPacks = useMemo(() => creationScenarioPacks(scenarioPacks), [scenarioPacks]);
   const [screen, setScreen] = useState<Screen>("start");
   const [activeModuleId, setActiveModuleId] = useState("home");
   const [wizardStep, setWizardStep] = useState(0);
   const [wizard, setWizard] = useState<WizardState>(() => ({
-    ...defaultWizard(scenarioPacks),
+    ...defaultWizard(creationPacks),
     displayName: initialDisplayName,
   }));
   const [prepared, setPrepared] = useState<PreparedAction | null>(null);
@@ -123,9 +129,9 @@ export function SimulationApp({
   }
 
   function beginWizard(packId?: string) {
-    const pack = findScenarioPack(scenarioPacks, packId ?? scenarioPacks[0]!.id);
+    const pack = findScenarioPack(creationPacks, packId ?? creationPacks[0]!.id);
     setWizard({
-      ...defaultWizard(scenarioPacks),
+      ...defaultWizard(creationPacks),
       packId: pack.id,
       roleId: pack.roles[0]?.id ?? "",
       displayName: initialDisplayName,
@@ -140,7 +146,7 @@ export function SimulationApp({
   }
 
   function choosePack(packId: string) {
-    const pack = findScenarioPack(scenarioPacks, packId);
+    const pack = findScenarioPack(creationPacks, packId);
     updateWizard({
       packId,
       roleId: pack.roles[0]?.id ?? "",
@@ -307,6 +313,7 @@ export function SimulationApp({
         <StartScreen
           campaigns={campaigns}
           scenarioPacks={scenarioPacks}
+          creationPackCount={creationPacks.length}
           onContinue={(id) => void loadCampaign(id)}
           onNew={() => beginWizard()}
           onLibrary={() => setScreen("library")}
@@ -320,7 +327,7 @@ export function SimulationApp({
         <Wizard
           step={wizardStep}
           value={wizard}
-          scenarioPacks={scenarioPacks}
+          scenarioPacks={creationPacks}
           onChange={updateWizard}
           onChoosePack={choosePack}
           onStep={setWizardStep}
@@ -331,7 +338,7 @@ export function SimulationApp({
       ) : null}
 
       {!loading && screen === "library" ? (
-        <ScenarioLibrary scenarioPacks={scenarioPacks} onBack={() => setScreen("start")} onChoose={beginWizard} />
+        <ScenarioLibrary scenarioPacks={creationPacks} onBack={() => setScreen("start")} onChoose={beginWizard} />
       ) : null}
 
       {!loading && screen === "settings" ? (
@@ -455,6 +462,7 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
 function StartScreen({
   campaigns,
   scenarioPacks,
+  creationPackCount,
   onContinue,
   onNew,
   onLibrary,
@@ -464,6 +472,7 @@ function StartScreen({
 }: {
   campaigns: CampaignSummary[];
   scenarioPacks: ClientScenarioPack[];
+  creationPackCount: number;
   onContinue: (id: string) => void;
   onNew: () => void;
   onLibrary: () => void;
@@ -492,7 +501,7 @@ function StartScreen({
           <span className="card-kicker">CREATE</span><strong>New Simulation</strong><small>Choose a world, role, and starting conditions</small>
         </button>
         <button className="start-card" onClick={onLibrary}>
-          <span className="card-kicker">EXPLORE</span><strong>Scenario Library</strong><small>{scenarioPacks.length} installed Scenario Packs</small>
+          <span className="card-kicker">EXPLORE</span><strong>Scenario Library</strong><small>{creationPackCount} installed Scenario Packs</small>
         </button>
         <button className="start-card" onClick={onSettings}>
           <span className="card-kicker">PREFERENCES</span><strong>Settings</strong><small>Display density and interface behavior</small>
@@ -558,7 +567,7 @@ function Wizard({
           {step === 0 ? (
             <div className="pack-grid">
               {scenarioPacks.map((candidate) => (
-                <button key={candidate.id} className={candidate.id === value.packId ? "selected" : ""} onClick={() => onChoosePack(candidate.id)}>
+                <button key={scenarioPackKey(candidate)} className={candidate.id === value.packId ? "selected" : ""} onClick={() => onChoosePack(candidate.id)}>
                   <ScenarioMonogram pack={candidate} /><span><strong>{candidate.name}</strong><small>{familyLabel(candidate.family)}</small><p>{packDescription(candidate)}</p></span>
                 </button>
               ))}
@@ -596,7 +605,7 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
 
 function ScenarioLibrary({ scenarioPacks, onBack, onChoose }: { scenarioPacks: ClientScenarioPack[]; onBack: () => void; onChoose: (id: string) => void }) {
   return (
-    <main className="library-screen"><header className="simple-header"><BrandMark compact /><button onClick={onBack}>Back to start</button></header><section className="library-intro"><span className="eyebrow">SCENARIO LIBRARY</span><h1>One engine, different worlds.</h1><p>Each pack supplies terminology, roles, modules, actions, authority, and seed conditions. The kernel remains unchanged.</p></section><section className="library-grid">{scenarioPacks.map((pack) => <article key={pack.id}><ScenarioMonogram pack={pack} /><span className="pack-version">PACK {pack.version}</span><h2>{pack.name}</h2><p>{packDescription(pack)}</p><dl><div><dt>Family</dt><dd>{familyLabel(pack.family)}</dd></div><div><dt>Role</dt><dd>{pack.roles[0]?.title}</dd></div><div><dt>Modules</dt><dd>{pack.modules.length}</dd></div></dl><div className="module-preview">{pack.modules.slice(0, 6).map((module) => <span key={module.id}>{module.label}</span>)}</div><button className="primary-button" onClick={() => onChoose(pack.id)}>Start this scenario</button></article>)}</section></main>
+    <main className="library-screen"><header className="simple-header"><BrandMark compact /><button onClick={onBack}>Back to start</button></header><section className="library-intro"><span className="eyebrow">SCENARIO LIBRARY</span><h1>One engine, different worlds.</h1><p>Each pack supplies terminology, roles, modules, actions, authority, and seed conditions. The kernel remains unchanged.</p></section><section className="library-grid">{scenarioPacks.map((pack) => <article key={scenarioPackKey(pack)}><ScenarioMonogram pack={pack} /><span className="pack-version">PACK {pack.version}</span><h2>{pack.name}</h2><p>{packDescription(pack)}</p><dl><div><dt>Family</dt><dd>{familyLabel(pack.family)}</dd></div><div><dt>Role</dt><dd>{pack.roles[0]?.title}</dd></div><div><dt>Modules</dt><dd>{pack.modules.length}</dd></div></dl><div className="module-preview">{pack.modules.slice(0, 6).map((module) => <span key={module.id}>{module.label}</span>)}</div><button className="primary-button" onClick={() => onChoose(pack.id)}>Start this scenario</button></article>)}</section></main>
   );
 }
 

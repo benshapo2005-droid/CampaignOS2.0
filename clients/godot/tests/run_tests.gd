@@ -13,6 +13,7 @@ var failures: int = 0
 
 func _initialize() -> void:
 	_test_campaign_list_fixture()
+	_test_versioned_pack_catalog_preserves_exact_reopen_and_default_creation()
 	_test_pack_catalog_rejects_hidden_config()
 	_test_player_projection_fixture()
 	_test_objective_progress_fixture_is_strictly_cached()
@@ -38,7 +39,7 @@ func _initialize() -> void:
 	_test_local_demo_session_is_memory_only_and_expiring()
 	_test_local_demo_button_tracks_explicit_configuration()
 	if failures == 0:
-		print("Godot native tests passed: 25")
+		print("Godot native tests passed: 26")
 		quit(0)
 	else:
 		push_error("Godot native tests failed: %d" % failures)
@@ -59,6 +60,26 @@ func _test_campaign_list_fixture() -> void:
 		var actions: Array = navy.get("actions", [])
 		_expect(actions.any(func(action: Variant) -> bool: return action is Dictionary and (action as Dictionary).get("id") == "start_call" and (action as Dictionary).get("kind") == "scene"), "Navy JAG scene action is discoverable")
 
+func _test_versioned_pack_catalog_preserves_exact_reopen_and_default_creation() -> void:
+	var fixture: Dictionary = _fixture("campaign-list-success.json")
+	var raw_packs: Array = (fixture.get("data", {}) as Dictionary).get("packs", [])
+	var newer: Dictionary = (raw_packs[3] as Dictionary).duplicate(true)
+	newer["version"] = "0.2.0"
+	newer["isDefault"] = false
+	raw_packs.push_front(newer)
+	var decoded: Dictionary = DtoDecoder.decode_campaign_list(fixture)
+	_expect(decoded.get("ok") == true, "coexisting pack versions decode with default metadata")
+	if decoded.get("ok") != true:
+		return
+	var state := SimulationState.new()
+	state.install_bootstrap((decoded.get("data", {}) as Dictionary).get("packs", []))
+	state.install_campaign({"scenarioPackId": "custom-sandbox", "scenarioPackVersion": "0.2.0"})
+	_expect(state.packs.size() == 5, "native state retains the full version catalog")
+	_expect(state.active_pack().get("version") == "0.2.0", "native exact reopen resolves a non-default installed version")
+	var creation_packs: Array = state.creation_packs()
+	_expect(creation_packs.size() == 4, "native creation catalog exposes only configured defaults")
+	_expect(creation_packs.all(func(pack: Variant) -> bool: return pack is Dictionary and (pack as Dictionary).get("isDefault") == true), "native creation candidates cannot select non-default versions")
+
 func _test_pack_catalog_rejects_hidden_config() -> void:
 	var fixture: Dictionary = _fixture("campaign-list-success.json")
 	var packs: Array = (fixture.get("data", {}) as Dictionary).get("packs", [])
@@ -66,6 +87,12 @@ func _test_pack_catalog_rejects_hidden_config() -> void:
 	var decoded: Dictionary = DtoDecoder.decode_campaign_list(fixture)
 	_expect(decoded.get("ok") == false, "native pack catalog rejects hidden AI configuration")
 	_expect(decoded.get("code") == "UNSAFE_DTO", "hidden pack configuration uses the unsafe DTO code")
+
+	var malformed_fixture: Dictionary = _fixture("campaign-list-success.json")
+	var malformed_packs: Array = (malformed_fixture.get("data", {}) as Dictionary).get("packs", [])
+	(malformed_packs[0] as Dictionary)["isDefault"] = "true"
+	var malformed: Dictionary = DtoDecoder.decode_campaign_list(malformed_fixture)
+	_expect(malformed.get("ok") == false and malformed.get("code") == "MALFORMED_RESPONSE", "native pack default metadata must be boolean")
 
 func _test_player_projection_fixture() -> void:
 	var decoded: Dictionary = DtoDecoder.decode_campaign(_fixture("campaign-open-success.json"))

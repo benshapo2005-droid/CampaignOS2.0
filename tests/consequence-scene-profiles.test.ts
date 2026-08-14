@@ -13,6 +13,7 @@ import {
   importCampaign,
 } from "../src/kernel/index.ts";
 import type { CampaignState, ScheduledEvent } from "../src/kernel/types.ts";
+import { resolveScheduledRule } from "../src/kernel/scheduled-rules.ts";
 import { createScenarioPackRegistry, getScenarioPack } from "../src/scenario/registry.ts";
 import type { ScenarioPack } from "../src/scenario/types.ts";
 
@@ -134,6 +135,18 @@ test("due-event admission recognizes only the four finite scheduled rules", () =
     const campaign = campaignFixture();
     campaign.scheduledEvents = [dueEvent(ruleId)];
     assert.equal(scheduler.hasDueEvents(campaign), admitted, ruleId);
+  }
+});
+
+test("Object prototype property names are never executable scheduled rules", () => {
+  const scheduler = new CatchUpClockSchedulerAdapter();
+
+  for (const ruleId of Object.getOwnPropertyNames(Object.prototype)) {
+    const campaign = campaignFixture();
+    campaign.scheduledEvents = [dueEvent(ruleId)];
+
+    assert.equal(resolveScheduledRule(ruleId), null, ruleId);
+    assert.equal(scheduler.hasDueEvents(campaign), false, ruleId);
   }
 });
 

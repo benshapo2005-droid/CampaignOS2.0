@@ -66,7 +66,7 @@ D1 health uses a read query and R2 health uses `head` on an opaque absent key. R
 
 ## ADR-017: Scenario Pack identity is an exact ID-and-version contract
 
-The installed Scenario Pack registry permits multiple versions of one pack to coexist. Opening, importing, projecting, and executing a campaign resolves the exact stored `scenarioPackId` and `scenarioPackVersion`; an unavailable version fails closed and is never silently upgraded, downgraded, or migrated. New campaign creation uses an explicit pack-ID-to-default-version map rather than array order or semantic-version inference.
+The installed Scenario Pack registry permits multiple versions of one pack to coexist, rejects duplicate ID-and-version identities, and validates that every installed pack ID has exactly one installed explicit default with no defaults for unknown IDs. Opening, importing, projecting, and executing a campaign resolves the exact stored `scenarioPackId` and `scenarioPackVersion`; an unavailable version fails closed and is never silently upgraded, downgraded, or migrated. New campaign creation uses the registry's validated pack-ID-to-default-version metadata rather than array order or semantic-version inference. Client catalogs retain all installed versions for exact reopen, mark the validated default, and expose only default entries on creation surfaces.
 
 This foundation PR keeps Navy JAG Career `0.1.0` as its creation default, alongside the `0.1.0` defaults for Congressional Office, Diplomatic Crisis, and Custom Sandbox. Navy JAG `0.2` content and any default-version switch belong to the later content PR after this foundation is accepted.
 

@@ -47,6 +47,11 @@ player-visible state. Its strict decoder rejects unknown authoritative fields
 and `RESTRICTED` knowledge even if a malformed response attempts to include
 them.
 
+The native bootstrap retains every installed pack version so an existing
+campaign can reopen against its exact ID and version. Each decoded pack requires
+a Boolean `isDefault`; creation candidates are a separate default-only view and
+do not send a client-selected version to the create contract.
+
 ## Migration and baseline governance
 
 Development proceeds through narrow, reviewed vertical slices: versioned API,

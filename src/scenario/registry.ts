@@ -16,7 +16,7 @@ const installedScenarioPacks = [
   customSandbox,
 ] as unknown[];
 
-export const scenarioPackDefaultVersions: ScenarioPackDefaultVersions = {
+const configuredScenarioPackDefaultVersions: ScenarioPackDefaultVersions = {
   "navy-jag-career": "0.1.0",
   "congressional-office": "0.1.0",
   "diplomatic-crisis": "0.1.0",
@@ -32,14 +32,49 @@ export function createScenarioPackRegistry(
   defaultVersions: ScenarioPackDefaultVersions,
 ): ScenarioPackRegistry {
   const scenarioPacks = rawPacks.map(assertValidScenarioPack);
+  const identities = new Set<string>();
+  const packIds = new Set<string>();
+
+  for (const pack of scenarioPacks) {
+    const identity = `${pack.id}\u0000${pack.version}`;
+    if (identities.has(identity)) {
+      throw new Error(`Duplicate Scenario Pack identity: ${pack.id}@${pack.version}`);
+    }
+    identities.add(identity);
+    packIds.add(pack.id);
+  }
+
+  for (const id of Object.keys(defaultVersions)) {
+    if (!packIds.has(id)) {
+      throw new Error(`Default Scenario Pack ID is not installed: ${id}`);
+    }
+  }
+
+  const validatedDefaultVersions = Object.create(null) as Record<string, string>;
+  const defaultVersionById = new Map<string, string>();
+  for (const id of packIds) {
+    if (!Object.prototype.hasOwnProperty.call(defaultVersions, id)) {
+      throw new Error(`No default Scenario Pack version is configured: ${id}`);
+    }
+    const version = defaultVersions[id];
+    if (!scenarioPacks.some((pack) => pack.id === id && pack.version === version)) {
+      throw new ScenarioPackVersionUnavailableError(
+        `Scenario Pack default version is not installed: ${id}@${version}`,
+      );
+    }
+    validatedDefaultVersions[id] = version;
+    defaultVersionById.set(id, version);
+  }
+  Object.freeze(validatedDefaultVersions);
 
   return {
     scenarioPacks,
+    defaultVersions: validatedDefaultVersions,
     getScenarioPack(id: string, version?: string): ScenarioPack {
       if (!scenarioPacks.some((candidate) => candidate.id === id)) {
         throw new Error(`Unknown Scenario Pack: ${id}`);
       }
-      const requestedVersion = version ?? defaultVersions[id];
+      const requestedVersion = version ?? defaultVersionById.get(id);
       if (requestedVersion === undefined) {
         throw new Error(`No default Scenario Pack version is configured: ${id}`);
       }
@@ -58,10 +93,11 @@ export function createScenarioPackRegistry(
 
 const scenarioPackRegistry = createScenarioPackRegistry(
   installedScenarioPacks,
-  scenarioPackDefaultVersions,
+  configuredScenarioPackDefaultVersions,
 );
 
 export const scenarioPacks = scenarioPackRegistry.scenarioPacks;
+export const scenarioPackDefaultVersions = scenarioPackRegistry.defaultVersions;
 
 export function getScenarioPack(id: string, version?: string): ScenarioPack {
   return scenarioPackRegistry.getScenarioPack(id, version);
